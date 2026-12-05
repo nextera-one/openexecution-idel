@@ -55,7 +55,8 @@ DNS, HTTPS, and old-domain retirement are separate deployment actions.
 The record uses source version v1.1.0, experimental maturity supported by the
 repository’s preview status, MIT software scope, and no inferred project release
 date. Preview desktop tags are separate from the source package version. The
-manifest remains deployment planned until the public site is verified. Validate
+project record is marked published after public HTTPS and content verification.
+This records website availability, not a stable software release. Validate
 against the current sibling OPP checkout:
 
 ```sh

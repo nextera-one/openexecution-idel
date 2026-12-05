@@ -4,7 +4,7 @@
   "id": "urn:opp:project:nextera-one:openexecution-idel",
   "owner": "https://github.com/nextera-one",
   "state": "active",
-  "updated_at": "2026-12-05T20:38:14Z",
+  "updated_at": "2026-12-05T21:00:04Z",
   "version": "v1.1.0",
   "payload": {
     "title": "OpenExecution Runtime & IDEL Terminal",
@@ -18,7 +18,7 @@
     },
     "license": "MIT",
     "license_scope": "software",
-    "deployment_status": "planned",
+    "deployment_status": "published",
     "release_status": "experimental"
   }
 }
