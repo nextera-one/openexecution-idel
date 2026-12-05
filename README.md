@@ -1,10 +1,12 @@
 # OpenExecution Runtime & IDEL Terminal
 
+Project website: **https://idel.openat.nextera.one/** · [OPP project record](https://idel.openat.nextera.one/opp.json) · [Adapter catalog](https://idel.openat.nextera.one/adapters/).
+
 **Policy-controlled execution for developers and AI agents.** Inspect proposed commands, enforce execution policy, and retain signed audit records on your own machine.
 
 IDEL is an intent language (`verb.scope param=value`). The OpenExecution Runtime parses it, resolves it through a versioned command registry, classifies its risk, enforces policy, plans a platform-specific execution, runs it through an OS adapter, and records every decision to an append-only audit log. The CLI is `idel`.
 
-The first pilot asks whether these controls help with project setup, controlled cleanup, and AI-assisted changes. [Try the three practice workflows](https://openexecution-idel.digital-pages.chatgpt.site/idel/pilot) or read the [pilot plan](docs/pilot/facilitator.md). Policy checks are not operating-system isolation.
+The first pilot asks whether these controls help with project setup, controlled cleanup, and AI-assisted changes. [Try the three practice workflows](https://idel.openat.nextera.one/idel/pilot/) or read the [pilot plan](docs/pilot/facilitator.md). Policy checks are not operating-system isolation.
 
 ---
 

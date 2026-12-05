@@ -32,7 +32,9 @@
     "desktop:package:windows": "pnpm desktop:package --win --x64",
     "desktop:package:macos": "pnpm desktop:package --mac --arm64 --x64",
     "check:npm": "node scripts/check-npm-install.mjs",
-    "check:pilot": "node scripts/check-pilot.mjs"
+    "check:pilot": "node scripts/check-pilot.mjs",
+    "site:build": "node website/build.mjs",
+    "site:test": "node --test website/tests/*.test.mjs"
   },
   "engines": {
     "node": ">=22.3"
@@ -57,7 +59,7 @@
     "type": "git",
     "url": "git+https://github.com/nextera-one/openexecution-idel.git"
   },
-  "homepage": "https://github.com/nextera-one/openexecution-idel#readme",
+  "homepage": "https://idel.openat.nextera.one/",
   "bugs": {
     "url": "https://github.com/nextera-one/openexecution-idel/issues"
   }

@@ -1,0 +1,23 @@
+{
+  "repository": "nextera-one/openexecution",
+  "audited_source_commit": "e47bf54cd8bad92f6df44536707e93877a6a9859",
+  "catalog_site_commit": "87eeb1e79a405c5693be1fdf5aa1fe4c085b5774",
+  "artifact_manifest_sha256": "ddf0da0c326feac3dfd4381f846e265982f6ee6d654b3276330bec0e25c2c272",
+  "allowed_files": [
+    "LICENSE",
+    "history/index.html",
+    "index.html",
+    "license/index.html",
+    "llms.txt",
+    "metadata.json",
+    "opp.json",
+    "readmes/android-shell.md",
+    "readmes/linux-iptables.md",
+    "readmes/linux-nftables.md",
+    "readmes/macos-pf.md",
+    "readmes/unix-pf.md",
+    "readmes/windows-firewall.md",
+    "site.css",
+    "spec/index.html"
+  ]
+}

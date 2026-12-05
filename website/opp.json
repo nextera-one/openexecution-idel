@@ -1,0 +1,24 @@
+{
+  "opp_version": "0.3",
+  "type": "opp/project",
+  "id": "urn:opp:project:nextera-one:openexecution-idel",
+  "owner": "https://github.com/nextera-one",
+  "state": "active",
+  "updated_at": "2026-12-05T20:38:14Z",
+  "version": "v1.1.0",
+  "payload": {
+    "title": "OpenExecution Runtime & IDEL Terminal",
+    "summary": "A local execution runtime and terminal that parse IDEL intents, evaluate execution policy, and record signed audit evidence.",
+    "links": {
+      "home": "https://idel.openat.nextera.one/",
+      "spec": "https://idel.openat.nextera.one/spec/",
+      "history": "https://idel.openat.nextera.one/history/",
+      "license": "https://idel.openat.nextera.one/license/",
+      "source": "https://github.com/nextera-one/openexecution-idel"
+    },
+    "license": "MIT",
+    "license_scope": "software",
+    "deployment_status": "planned",
+    "release_status": "experimental"
+  }
+}

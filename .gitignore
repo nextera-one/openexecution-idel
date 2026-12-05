@@ -14,3 +14,6 @@ packages/*/*.tsbuildinfo
 *.p12
 *.pfx
 packages/cli/web/
+
+# Isolated source checkout for reproducible static-site composition
+.build/

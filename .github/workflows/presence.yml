@@ -1,0 +1,47 @@
+name: Validate static project presence
+on:
+  push:
+    branches: [main, development]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  static-site:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Test and build runtime-only presence
+        run: |
+          node --test website/tests/*.test.mjs
+          node website/build.mjs
+      - name: Validate adapter source pin
+        id: catalog
+        run: |
+          node --input-type=module <<'NODE'
+          import {readFileSync,appendFileSync} from 'node:fs';
+          const pin=JSON.parse(readFileSync('website/adapters-source.json','utf8'));
+          if(pin.repository!=='nextera-one/openexecution' ||
+             !/^[a-f0-9]{40}$/.test(pin.catalog_site_commit || '') ||
+             !/^[a-f0-9]{40}$/.test(pin.audited_source_commit || '') ||
+             !/^[a-f0-9]{64}$/.test(pin.artifact_manifest_sha256 || '') ||
+             !Array.isArray(pin.allowed_files) || !pin.allowed_files.length) {
+            throw new Error('Invalid reviewed adapter source pin');
+          }
+          appendFileSync(process.env.GITHUB_OUTPUT,`ref=${pin.catalog_site_commit}\n`);
+          NODE
+      - name: Check out pinned catalog source
+        uses: actions/checkout@v4
+        with:
+          repository: nextera-one/openexecution
+          ref: ${{ steps.catalog.outputs.ref }}
+          path: .build/catalog-source
+          persist-credentials: false
+      - name: Build and verify the combined production site
+        run: |
+          node .build/catalog-source/website/build.mjs
+          node website/build.mjs --adapters-dir .build/catalog-source/build/website

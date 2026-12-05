@@ -74,4 +74,4 @@ cleanup, and an optional AI-assisted change. We want to see where the workflow
 is confusing or where you would prefer your current tools. This is an unsigned
 developer preview; installation may be blocked by your OS. You can stop at any
 point. Feedback can be returned to me directly or submitted publicly on GitHub
-after you review it. Guide: https://openexecution-idel.digital-pages.chatgpt.site/idel/pilot
+after you review it. Guide: https://idel.openat.nextera.one/idel/pilot/
