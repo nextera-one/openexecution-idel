@@ -1,5 +1,11 @@
 # OpenExecution Runtime & IDEL Terminal
 
+## Current maintenance scope
+
+Focus on the local IDEL workflow: describe an intent, evaluate policy, inspect a dry run and retain signed execution records. Adapter metadata is part of this workflow.
+
+Marketplace, cloud, autonomous ecosystem and additional provider expansion is paused. Existing commands, adapter metadata contracts and audit integrations remain supported. Historical OEC naming does not define a separate product effort.
+
 Project website: **https://idel.openat.nextera.one/** · [OPP project record](https://idel.openat.nextera.one/opp.json) · [Adapter catalog](https://idel.openat.nextera.one/adapters/).
 
 **Policy-controlled execution for developers and AI agents.** Inspect proposed commands, enforce execution policy, and retain signed audit records on your own machine.
