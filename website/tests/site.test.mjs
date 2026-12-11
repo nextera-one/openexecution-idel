@@ -17,7 +17,7 @@ test('runtime project metadata retains source version without inventing release 
 test('all runtime pages have static content, OPP discovery and working local links',async()=>{
  for(const path of pagePaths){
   const html=await readFile(join(outputRoot,path,'index.html'),'utf8');assert.match(html,/<html lang="en">/);assert.match(html,/<h1[ >]/);assert.match(html,/<link rel="https:\/\/opp.openat.nextera.one\/relations\/project\/" type="application\/json" href="\/opp.json">/);
-  assert.doesNotMatch(html,/<script\b|<iframe\b|\son[a-z]+\s*=/i);
+  assert.doesNotMatch(html,/<script(?! type="application\/ld\+json")\b|<iframe\b|\son[a-z]+\s*=/i);
   assert.match(html,/<a class="skip" href="#main">/);
   for(const [,url]of html.matchAll(/(?:href|src)="(\/[^"#?]*)"/g))assert.ok(await stat(join(outputRoot,url)).catch(()=>null),`Missing ${url} on ${path}`);
  }
