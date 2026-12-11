@@ -67,3 +67,7 @@ The website renderer is Marked under its upstream MIT license; the notice is
 included in the output. Runtime endpoints, the adapter-store default URL, package
 publishing, installer generation, and firewall execution remain outside this
 static-site build.
+
+## Appearance controls
+
+All current pages use the shared self-hosted Openat controller: light by default, explicit dark mode, and a local reading preference. The appearance choice stays on this origin; no tracking or external request is added. Core documentation remains readable without JavaScript. Mutable stylesheet/controller links carry content hashes.

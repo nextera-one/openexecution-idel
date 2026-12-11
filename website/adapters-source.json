@@ -1,8 +1,8 @@
 {
   "repository": "nextera-one/openexecution",
   "audited_source_commit": "e47bf54cd8bad92f6df44536707e93877a6a9859",
-  "catalog_site_commit": "193e211276e7f27c62f9a31a0622c77b12692b21",
-  "artifact_manifest_sha256": "31aaba50596841a934b5394f1570261aa8a0b9d97845d5b64191e06c7a8469f9",
+  "catalog_site_commit": "b1aa89a94c58793312798e04b35d940639536182",
+  "artifact_manifest_sha256": "d86b9a5ea6369225683b63ec1b4a24fd4d1a81941e7a909c6ce46670842c32a9",
   "allowed_files": [
     "LICENSE",
     "history/index.html",
@@ -10,6 +10,8 @@
     "license/index.html",
     "llms.txt",
     "metadata.json",
+    "openat-reading.css",
+    "openat-reading.js",
     "opp.json",
     "readmes/android-shell.md",
     "readmes/linux-iptables.md",

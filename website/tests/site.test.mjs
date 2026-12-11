@@ -16,8 +16,8 @@ test('runtime project metadata retains source version without inventing release 
 });
 test('all runtime pages have static content, OPP discovery and working local links',async()=>{
  for(const path of pagePaths){
-  const html=await readFile(join(outputRoot,path,'index.html'),'utf8');assert.match(html,/<html lang="en">/);assert.match(html,/<h1[ >]/);assert.match(html,/<link rel="https:\/\/opp.openat.nextera.one\/relations\/project\/" type="application\/json" href="\/opp.json">/);
-  assert.doesNotMatch(html,/<script(?! type="application\/ld\+json")\b|<iframe\b|\son[a-z]+\s*=/i);
+  const html=await readFile(join(outputRoot,path,'index.html'),'utf8');assert.match(html,/<html lang="en"[^>]*>/);assert.match(html,/<h1[ >]/);assert.match(html,/<link rel="https:\/\/opp.openat.nextera.one\/relations\/project\/" type="application\/json" href="\/opp.json">/);
+  assert.doesNotMatch(withoutAppearance(html),/<script(?! type="application\/ld\+json")\b|<iframe\b|\son[a-z]+\s*=/i);
   assert.match(html,/<a class="skip" href="#main">/);
   for(const [,url]of html.matchAll(/(?:href|src)="(\/[^"#?]*)"/g))assert.ok(await stat(join(outputRoot,url)).catch(()=>null),`Missing ${url} on ${path}`);
  }
@@ -76,3 +76,11 @@ test('composition checks both the audited metadata and built catalog commits',as
   await assert.rejects(validateAdapterArtifact(f.dir,{...f.pin,catalog_site_commit:'c'.repeat(40)}),/site commit/);
  }finally{await rm(f.dir,{recursive:true,force:true});}
 });
+
+function withoutAppearance(html){
+ assert.match(html,/data-theme="light"/);assert.match(html,/data-reading="false"/);
+ assert.equal((html.match(/data-openat-theme(?=\s|>)/g)||[]).length,1);
+ assert.equal((html.match(/data-openat-reading(?=\s|>)/g)||[]).length,1);
+ assert.equal((html.match(/data-openat-js-notice/g)||[]).length,1);
+ return html.replace(/<script data-openat-reading-script src="\/(?:adapters\/)?openat-reading\.js\?v=[a-f0-9]{12}"><\/script>/g,'');
+}
