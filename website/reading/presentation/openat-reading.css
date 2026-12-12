@@ -29,7 +29,28 @@ html[data-theme="dark"] .openat-reading-tools { color: #edf2fa; }
 html[data-theme="dark"] .openat-reading-tools button { background: #182238; color: #edf2fa; border-color: #9aa8be; }
 html[data-theme="dark"] .openat-reading-tools button[aria-pressed="true"] { background: #b9d4ff; color: #102543; border-color: #b9d4ff; }
 html[data-theme="dark"] .openat-reading-tools button:focus-visible { outline-color: #b9d4ff; }
-.openat-js-note { margin-block: .5rem 1rem; font: .9rem/1.6 system-ui, sans-serif; overflow-wrap: anywhere; }
+/* Keep the warning outside constrained page wrappers, as the body's first child. */
+html body > .openat-js-note {
+  box-sizing: border-box !important;
+  display: flex !important;
+  align-items: center;
+  justify-content: center;
+  gap: .5rem;
+  width: 100% !important;
+  max-width: none !important;
+  min-height: 44px;
+  margin: 0 !important;
+  padding: .65rem 1rem !important;
+  border: 0;
+  border-bottom: 1px solid #ca8a04;
+  border-radius: 0 !important;
+  background: #fef08a !important;
+  color: #422006 !important;
+  font: 600 .9rem/1.5 system-ui, sans-serif !important;
+  text-align: center;
+  overflow-wrap: anywhere;
+  color-scheme: light;
+}
 html[data-reading="true"] main {
   box-sizing: border-box;
   width: min(calc(100% - 2rem), 76ch);

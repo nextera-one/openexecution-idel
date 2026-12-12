@@ -1,8 +1,8 @@
 {
   "repository": "nextera-one/openexecution",
   "audited_source_commit": "e47bf54cd8bad92f6df44536707e93877a6a9859",
-  "catalog_site_commit": "b1aa89a94c58793312798e04b35d940639536182",
-  "artifact_manifest_sha256": "d86b9a5ea6369225683b63ec1b4a24fd4d1a81941e7a909c6ce46670842c32a9",
+  "catalog_site_commit": "c7119a7637efe78990d7b9113f9d71783a5b20bf",
+  "artifact_manifest_sha256": "150808909782caf5ce19881c4e4b72aca2143078d275d4802788af7ca8dcb633",
   "allowed_files": [
     "LICENSE",
     "history/index.html",
