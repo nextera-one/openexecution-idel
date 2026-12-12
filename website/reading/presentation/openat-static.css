@@ -1,0 +1,69 @@
+/* Native appearance controls. The checked state belongs to this page. */
+html { color-scheme: light; }
+html:has(#openat-dark:checked) { color-scheme: dark; }
+.openat-reading-tools {
+  box-sizing: border-box;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .65rem;
+  margin-block: 1rem .5rem;
+  font: 600 .95rem/1.4 system-ui, sans-serif;
+}
+.openat-reading-tools label {
+  display: inline-flex;
+  align-items: center;
+  gap: .5rem;
+  min-height: 44px;
+  padding: .55rem .75rem;
+  border: 1px solid #667085;
+  border-radius: .45rem;
+  background: #f8fafc;
+  color: #172033;
+  cursor: pointer;
+}
+.openat-reading-tools input { width: 1rem; height: 1rem; accent-color: #174da5; }
+.openat-reading-tools label:has(input:checked) { border-color: #174da5; background: #e5efff; }
+.openat-reading-tools label:has(input:focus-visible) { outline: 3px solid #1769cf; outline-offset: 3px; }
+html:has(#openat-dark:checked) .openat-reading-tools label { background: #182238; color: #edf2fa; border-color: #9aa8be; }
+html:has(#openat-dark:checked) .openat-reading-tools label:has(input:checked) { background: #b9d4ff; color: #102543; }
+html:has(#openat-dark:checked) .openat-reading-tools input { accent-color: #1c4a8b; }
+html:has(#openat-dark:checked) .openat-reading-tools label:has(input:focus-visible) { outline-color: #b9d4ff; }
+/* Keep the warning outside constrained page wrappers, as the body's first child. */
+html body > .openat-js-note {
+  box-sizing: border-box !important;
+  display: flex !important;
+  align-items: center;
+  justify-content: center;
+  gap: .5rem;
+  width: 100% !important;
+  max-width: none !important;
+  min-height: 44px;
+  margin: 0 !important;
+  padding: .65rem 1rem !important;
+  border: 0;
+  border-bottom: 1px solid #ca8a04;
+  border-radius: 0 !important;
+  background: #fef08a !important;
+  color: #422006 !important;
+  font: 600 .9rem/1.5 system-ui, sans-serif !important;
+  text-align: center;
+  overflow-wrap: anywhere;
+  color-scheme: light;
+}
+html:has(#openat-reading:checked) main {
+  box-sizing: border-box;
+  width: min(calc(100% - 2rem), 76ch);
+  max-width: 76ch !important;
+  margin-inline: auto;
+  font-size: 1.08rem;
+  line-height: 1.8;
+}
+html:has(#openat-reading:checked) main :where(p, li, dd) { line-height: 1.8; }
+html:has(#openat-reading:checked) main :where(h1, h2, h3, h4) { line-height: 1.3; }
+html:has(#openat-reading:checked) main :where(p, li, dd, a) { overflow-wrap: anywhere; }
+html:has(#openat-reading:checked) main pre { max-width: 100%; overflow-x: auto; }
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto !important; }
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+}

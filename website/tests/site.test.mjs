@@ -78,11 +78,8 @@ test('composition checks both the audited metadata and built catalog commits',as
 });
 
 function withoutAppearance(html){
- assert.match(html,/data-theme="light"/);assert.match(html,/data-reading="false"/);
- assert.equal((html.match(/data-openat-theme(?=\s|>)/g)||[]).length,1);
- assert.equal((html.match(/data-openat-reading(?=\s|>)/g)||[]).length,1);
- assert.equal((html.match(/data-openat-js-notice/g)||[]).length,1);
- assert.match(html,/<body\b[^>]*>\s*<div class="openat-js-note" data-openat-js-notice role="note">/);
- assert.ok(html.includes('<span aria-hidden="true">⚠️</span>'));
- return html.replace(/<script data-openat-reading-script src="\/(?:adapters\/)?openat-reading\.js\?v=[a-f0-9]{12}"><\/script>/g,'');
+ assert.equal((html.match(/id="openat-dark"/g)||[]).length,1);
+ assert.equal((html.match(/id="openat-reading"/g)||[]).length,1);
+ assert.doesNotMatch(html,/data-openat-js-notice|data-openat-reading-script/);
+ return html.replace(/<!-- openat-reading:tools -->[\s\S]*?<!-- \/openat-reading:tools -->/g,'');
 }
