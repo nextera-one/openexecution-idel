@@ -1,0 +1,23 @@
+{
+  "opp_version": "0.3",
+  "type": "opp/project",
+  "id": "urn:opp:project:nextera-one:openexecution-idel:terminal",
+  "owner": "https://github.com/nextera-one",
+  "state": "active",
+  "updated_at": "2026-12-16T13:22:07Z",
+  "payload": {
+    "title": "IDEL Terminal",
+    "summary": "The local CLI, web and desktop interfaces to the OpenExecution IDEL runtime, with policy decisions, dry runs and signed audit records.",
+    "links": {
+      "home": "https://idel.openat.nextera.one/terminal/",
+      "spec": "https://idel.openat.nextera.one/spec/",
+      "history": "https://idel.openat.nextera.one/history/",
+      "license": "https://idel.openat.nextera.one/license/#idel-terminal",
+      "source": "https://github.com/nextera-one/openexecution-idel"
+    },
+    "license": "MIT",
+    "license_scope": "software",
+    "release_status": "experimental",
+    "deployment_status": "published"
+  }
+}

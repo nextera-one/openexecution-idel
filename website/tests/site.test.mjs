@@ -4,7 +4,7 @@ import {readFile,stat,mkdtemp,writeFile,mkdir,rm,symlink} from 'node:fs/promises
 import {fileURLToPath} from 'node:url';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
-import {build,outputRoot,pagePaths,fixtureZip} from '../build.mjs';
+import {build,outputRoot,pagePaths,fixtureZip,toolRecordPaths} from '../build.mjs';
 import {sha256,validateAdapterArtifact} from '../compose-adapters.mjs';
 const root=fileURLToPath(new URL('../../',import.meta.url));
 await build();
@@ -16,11 +16,37 @@ test('runtime project metadata retains source version without inventing release 
 });
 test('all runtime pages have static content, OPP discovery and working local links',async()=>{
  for(const path of pagePaths){
-  const html=await readFile(join(outputRoot,path,'index.html'),'utf8');assert.match(html,/<html lang="en"[^>]*>/);assert.match(html,/<h1[ >]/);assert.match(html,/<link rel="https:\/\/opp.openat.nextera.one\/relations\/project\/" type="application\/json" href="\/opp.json">/);
+  const html=await readFile(join(outputRoot,path,'index.html'),'utf8');assert.match(html,/<html lang="en"[^>]*>/);assert.match(html,/<h1[ >]/);const discovery=html.match(/<link rel="https:\/\/opp.openat.nextera.one\/relations\/project\/" type="application\/json" href="([^"]+)">/);assert.equal(discovery?.[1],toolRecordPaths[path]??'/opp.json');
   assert.doesNotMatch(withoutAppearance(html),/<script(?! type="application\/ld\+json")\b|<iframe\b|\son[a-z]+\s*=/i);
   assert.match(html,/<a class="skip" href="#main">/);
   for(const [,url]of html.matchAll(/(?:href|src)="(\/[^"#?]*)"/g))assert.ok(await stat(join(outputRoot,url)).catch(()=>null),`Missing ${url} on ${path}`);
  }
+});
+test('Terminal and Shield retain separate durable identities, source access and license scope',async()=>{
+ const terminal=JSON.parse(await readFile(join(outputRoot,'terminal/opp.json'),'utf8'));
+ const shield=JSON.parse(await readFile(join(outputRoot,'shield/opp.json'),'utf8'));
+ const terminalHTML=await readFile(join(outputRoot,'terminal/index.html'),'utf8');
+ const shieldHTML=await readFile(join(outputRoot,'shield/index.html'),'utf8');
+ assert.equal(terminal.id,'urn:opp:project:nextera-one:openexecution-idel:terminal');
+ assert.equal(shield.id,'urn:opp:project:nextera-one:idel-shield');
+ assert.equal(terminal.payload.license,'MIT');assert.equal(terminal.payload.license_scope,'software');
+ assert.equal(shield.payload.license,null);assert.equal(shield.payload.license_scope,undefined);
+ for(const [name,record,html]of [['terminal',terminal,terminalHTML],['shield',shield,shieldHTML]]){
+  assert.equal(record.payload.links.home,'https://idel.openat.nextera.one/'+name+'/');
+  assert.equal(record.payload.release_status,'experimental');assert.equal(record.version,undefined);assert.equal(record.released,undefined);
+  assert.deepEqual(await readFile(join(outputRoot,name,'opp.json')),await readFile(join(root,'website',name,'opp.json')));
+  assert.ok(html.includes(`href="/${name}/opp.json"`));
+  assert.ok((await readFile(join(outputRoot,'llms.txt'),'utf8')).includes(record.payload.links.home));
+  assert.match(withoutAppearance(html),/No analytics or runtime scripts/);
+  assert.doesNotMatch(html,/<script(?! type="application\/ld\+json")\b|<iframe\b|\son[a-z]+\s*=/i);
+ }
+ assert.match(terminalHTML,/idel terminal/);assert.match(terminalHTML,/local web terminal, desktop application and VS Code/);
+ assert.match(terminalHTML,/Terminal sessions run on the operator’s machine/);
+ assert.match(shieldHTML,/Source · access required/);assert.match(shieldHTML,/synthetic data/);
+ assert.match(shieldHTML,/License · unconfirmed/);assert.match(shieldHTML,/This overview describes their individual roles/);
+ assert.doesNotMatch(shieldHTML,/href="[^"]*">MIT software license/);
+ const overview=await readFile(join(outputRoot,'index.html'),'utf8');
+ for(const name of ['terminal','shield'])assert.ok(overview.includes(`href="/${name}/"`));
 });
 test('pilot guide includes real synthetic archive and published preview limits',async()=>{
  const guide=await readFile(join(outputRoot,'idel/pilot/index.html'),'utf8');const downloads=await readFile(join(outputRoot,'downloads/index.html'),'utf8');

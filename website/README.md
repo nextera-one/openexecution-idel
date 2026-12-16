@@ -37,6 +37,8 @@ whole sibling checkout or run an adapter as part of deployment.
 | --- | --- |
 | `/` | Project overview and local execution boundary |
 | `/spec/` | Current implementation README with working heading anchors |
+| `/terminal/`, `/terminal/opp.json` | Public runtime's local terminal interfaces and their own OPP record |
+| `/shield/`, `/shield/opp.json` | Concise experimental Shield overview, restricted source access and unconfirmed license |
 | `/downloads/` | GitHub preview release links and source release notes |
 | `/idel/pilot/`, `/pilot/` | Participant guide and synthetic practice ZIP |
 | `/pilot/facilitator/` | Session plan with no invented participant results |
@@ -68,6 +70,20 @@ included in the output. Runtime endpoints, the adapter-store default URL, packag
 publishing, installer generation, and firewall execution remain outside this
 static-site build.
 
+The Terminal and Shield records describe distinct tools below this host. They
+leave independent release versions and dates unspecified. Terminal refers to
+the public OpenExecution runtime interfaces. The IDEL OS native UI package has
+a separate scope. Shield's record has `license: null`; this public overview
+contains a concise authored project description. Shield's private implementation,
+license status and repository access remain with its source project. The parent
+runtime and adapter catalog records retain their original bytes. A record's
+`deployment_status: published` is an intended publication state; deploy the
+overview and verify HTTPS before advertising the new record in the directory.
+
 ## Appearance controls
 
-All current pages use the shared self-hosted Openat controller: light by default, explicit dark mode, and a local reading preference. The appearance choice stays on this origin; no tracking or external request is added. Core documentation remains readable without JavaScript. Mutable stylesheet/controller links carry content hashes.
+All current documentation pages use native CSS controls: light by default,
+explicit dark mode and reading mode, with no executable appearance controller
+or persistent storage. Core text is readable without JavaScript. Mutable
+stylesheet links carry content hashes. Old controller files remain available
+for cached pages and are not referenced by the current documentation.
