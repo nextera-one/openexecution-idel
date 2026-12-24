@@ -53,7 +53,9 @@ jobs:
         run: pnpm check:pilot
 
       - name: Check static web assets
-        run: pnpm check:web
+        run: |
+          pnpm check:web
+          pnpm check:vscode
 
       - name: Check publishable OpenLogs artifact
         run: pnpm check:package

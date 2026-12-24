@@ -4,6 +4,7 @@ import {
   canonicalCborBytes,
   compileStructureBytes,
   compileStructureDigest,
+  EXECUTABLE_ROOTS,
   formatStructure,
   LANGUAGE_REGISTRY,
   parseStructure,
@@ -88,6 +89,62 @@ describe("IDEL Structure toolchain", () => {
     expect(compileStructureDigest(PACKAGE)).toMatch(
       /^sha256:[0-9a-f]{64}$/,
     );
+  });
+
+  it("identifies declarations by content and workflows by step order", () => {
+    const document = (root: string, steps: string[]) =>
+      `@idel 1.0\n${root} "x" {\n${steps.map((step) => `  ${step} {}\n`).join("")}}\n`;
+    const steps = ["create.file", "remove.file"];
+    const reversed = [...steps].reverse();
+    const digests = (root: string) => [
+      compileStructureDigest(document(root, steps)),
+      compileStructureDigest(document(root, reversed)),
+    ];
+
+    const [declared, redeclared] = digests("define.package.manifest");
+    expect(redeclared).toBe(declared);
+    for (const root of EXECUTABLE_ROOTS) {
+      const [workflow, reordered] = digests(root);
+      expect(reordered, root).not.toBe(workflow);
+      // Nested groups run in order too.
+      const nested = (inner: string[]) =>
+        compileStructureDigest(`@idel 1.0\n${root} "x" { run.group { ${inner.map((step) => `${step} {}`).join(" ")} } }`);
+      expect(nested(reversed), root).not.toBe(nested(steps));
+    }
+  });
+
+  it("keeps digests issued by earlier releases", () => {
+    expect(compileStructureDigest(PACKAGE)).toBe(
+      "sha256:957ea26b934fbeedd5420d591a44c6b006491520297678c6e68642dec498a66e",
+    );
+  });
+
+  it("represents function selectors instead of rejecting or dropping them", () => {
+    const source = (value: string) => `@idel 1.0\ndefine.function.query "q" {\n  v = ${value}\n}\n`;
+    expect(parseStructure(source('step("user").field("id")')).commands[0]?.assignments[0]?.value).toEqual({
+      kind: "constructor",
+      name: "step",
+      arguments: ["user"],
+      chain: [{ name: "field", arguments: ["id"] }],
+    });
+    expect(compileStructureDigest(source('step("user").field("id")'))).not.toBe(
+      compileStructureDigest(source('step("user")')),
+    );
+  });
+
+  it("applies its own profile on top of the shared grammar", () => {
+    const code = (source: string): string | undefined => {
+      try {
+        parseStructure(source);
+      } catch (error) {
+        return (error as { code?: string }).code;
+      }
+      return undefined;
+    };
+    expect(code("@idel 1.0\n")).toBe("IDEL_STRUCTURE_COMMAND_REQUIRED");
+    expect(code("@idel 1.0\nv = 1\n")).toBe("IDEL_STRUCTURE_BLOCK_REQUIRED");
+    expect(code("@idel 1.0\ndefine { }\n")).toBe("IDEL_STRUCTURE_INVALID_COMMAND_NAME");
+    expect(code('@idel 1.0\ndefine.a.b { use git("x") }\n')).toBe("IDEL_STRUCTURE_INVALID_COMMAND");
   });
 
   it("formats indentation while preserving comments and external case", () => {

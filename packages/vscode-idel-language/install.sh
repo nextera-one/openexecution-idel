@@ -39,7 +39,7 @@ fi
 
 echo "==> bundling parser"
 mkdir -p "${SCRIPT_DIR}/lib"
-cp "${STRUCTURE_DIST}" "${SCRIPT_DIR}/lib/structure.mjs"
+node "${REPO_ROOT}/scripts/sync-vscode-parser.mjs"
 
 echo "==> validating extension entry point"
 node --check "${SCRIPT_DIR}/src/extension.cjs"

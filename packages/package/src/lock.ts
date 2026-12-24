@@ -506,7 +506,8 @@ function isLockConstructor(
   return typeof value === "object" &&
     value !== null &&
     !Array.isArray(value) &&
-    value.kind === "constructor";
+    value.kind === "constructor" &&
+    value.chain === undefined;
 }
 
 function isLockEnum(value: StructureValue): value is StructureEnum {

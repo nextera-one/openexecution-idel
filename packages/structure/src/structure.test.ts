@@ -125,6 +125,52 @@ describe("canonicalize and digestStructure", () => {
   });
 });
 
+describe("one grammar", () => {
+  const code = (source: string): string | undefined => {
+    try {
+      parseStructure(source);
+    } catch (error) {
+      return (error as StructureError).code;
+    }
+    return undefined;
+  };
+  const value = (text: string) => `@idel 1.0\ndefine.a.b "x" {\n  v = ${text}\n}\n`;
+
+  it("rejects a field assigned twice in the same block, but not in sibling blocks", () => {
+    expect(code('@idel 1.0\ndefine.a.b "x" {\n  v = 1\n  v = 2\n}\n')).toBe("IDEL_STRUCTURE_DUPLICATE_FIELD");
+    expect(code('@idel 1.0\ndefine.a.b "x" {\n  c.d { v = 1 }\n  c.d { v = 2 }\n}\n')).toBeUndefined();
+  });
+
+  it("round-trips every number a receipt can contain", () => {
+    for (const number of [0, 5, -5, -0.25, 1e-7, 1e21, 12345678901234567000, Number.MAX_SAFE_INTEGER]) {
+      const canonical = canonicalize(parseStructure(value(String(number))));
+      expect(canonical).toContain(`v = ${number}\n`);
+      expect(canonicalize(parseStructure(canonical))).toBe(canonical);
+    }
+  });
+
+  it("rejects numbers that would be read as a different value", () => {
+    for (const number of ["1.2.3", "007", "10mb", "9007199254740993", "1e999"]) {
+      expect(code(value(number)), number).toBe("IDEL_STRUCTURE_INVALID_NUMBER");
+    }
+  });
+
+  it("accepts # and // comments, but leaves // inside strings alone", () => {
+    const commented = '@idel 1.0 // header\n# note\ndefine.a.b "x" { // open\n  v = "https://a#b" // end\n}\n';
+    expect(digestStructure(commented)).toBe(digestStructure(value('"https://a#b"')));
+  });
+
+  it("refuses versions it does not implement, and byte order marks", () => {
+    expect(code('@idel 2.0\ndefine.a.b "x" {}\n')).toBe("IDEL_STRUCTURE_UNSUPPORTED_VERSION");
+    expect(code(`\ufeff${VALID}`)).toBe("IDEL_STRUCTURE_BOM_FORBIDDEN");
+  });
+
+  it("reports the position of the offending text", () => {
+    const { diagnostics } = checkStructure('@idel 1.0\ndefine.a.b "x" {\n  // c\n  v = Bad\n}\n');
+    expect(diagnostics[0]?.span.start).toMatchObject({ line: 4, column: 7 });
+  });
+});
+
 describe("robustness on malformed input", () => {
   // The VS Code extension parses on every keystroke, so it spends most of its
   // life looking at truncated documents. Every prefix must terminate — a

@@ -365,7 +365,9 @@ idel verify
 `idel validate` applies the OpenExecution Package v1 contract and checks that
 the lowercase `package.idel` Structure source is typed and every declared
 export matches a safe packaged file. Manifest semantic identity is deterministic
-CBOR, so formatting and source order do not change its digest. `idel pack` creates a
+CBOR, so formatting and source order do not change its digest. (Workflows differ:
+their steps run in order, so reordering them does change the digest that
+`idel run` prints.) `idel pack` creates a
 UTF-8-byte-sorted ustar archive with normalized ownership, modes, and timestamps,
 adds a canonical `IDEL-BUNDLE.json` index, and compresses it with deterministic
 single-threaded zstd settings. Symlinks, device files, absolute paths, parent

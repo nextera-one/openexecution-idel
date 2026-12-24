@@ -3,15 +3,11 @@ import { basename, resolve } from "node:path";
 
 import {
   compileStructure,
+  EXECUTABLE_ROOTS,
   type StructureCommand,
+  type StructureConstructor,
   type StructureValue,
 } from "@openexecution/structure/toolchain";
-
-const EXECUTABLE_ROOTS = new Set([
-  "define.intent.workflow",
-  "define.execution.plan",
-  "define.workflow.execution",
-]);
 
 export interface StructureExecutionPlan {
   source: string;
@@ -113,6 +109,7 @@ function runtimeValue(value: StructureValue): string {
     return JSON.stringify(value.map(plainValue));
   }
   if (value.kind === "enum") return value.name;
+  rejectChain(value);
   if (value.arguments.length === 1) return runtimeValue(value.arguments[0]!);
   return JSON.stringify({
     constructor: value.name,
@@ -124,10 +121,21 @@ function plainValue(value: StructureValue): unknown {
   if (Array.isArray(value)) return value.map(plainValue);
   if (typeof value !== "object" || value === null) return value;
   if (value.kind === "enum") return value.name;
+  rejectChain(value);
   return {
     constructor: value.name,
     arguments: value.arguments.map(plainValue),
   };
+}
+
+/** A step cannot refer to another step's result, so never run it with the selector dropped. */
+function rejectChain(value: StructureConstructor): void {
+  if (value.chain !== undefined) {
+    throw executionError(
+      "IDEL_RUN_SELECTOR_UNSUPPORTED",
+      `${value.name}(…).${value.chain[0]!.name}(…) cannot be used as a runtime parameter`,
+    );
+  }
 }
 
 function executionError(

@@ -8,6 +8,7 @@ export {
   compileStructure,
   compileStructureBytes,
   compileStructureDigest,
+  EXECUTABLE_ROOTS,
   type CompiledStructure,
 } from "./compiler.js";
 export {
@@ -23,6 +24,7 @@ export {
   parseStructure,
   StructureSyntaxError,
   type StructureAssignment,
+  type StructureChainSegment,
   type StructureCommand,
   type StructureConstructor,
   type StructureDocument,

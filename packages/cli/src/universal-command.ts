@@ -804,6 +804,7 @@ function constructorText(value: StructureValue): string | undefined {
     value !== null &&
     !Array.isArray(value) &&
     value.kind === "constructor" &&
+    value.chain === undefined &&
     typeof value.arguments[0] === "string"
   ) {
     return value.arguments[0];
@@ -818,9 +819,10 @@ function displayValue(value: StructureValue): unknown {
     value !== null &&
     value.kind === "constructor"
   ) {
-    return `${value.name}(${value.arguments
-      .map((argument) => JSON.stringify(displayValue(argument)))
-      .join(", ")})`;
+    return [value, ...(value.chain ?? [])]
+      .map(({ name, arguments: values }) =>
+        `${name}(${values.map((argument) => JSON.stringify(displayValue(argument))).join(", ")})`)
+      .join(".");
   }
   if (
     typeof value === "object" &&

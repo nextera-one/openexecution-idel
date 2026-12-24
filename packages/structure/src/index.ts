@@ -1,6 +1,10 @@
 /**
  * Parser and linter for declarative lowercase IDEL Structure documents.
  *
+ * This is the only IDEL Structure grammar. The package toolchain
+ * (`@openexecution/structure/toolchain`) builds its typed documents from this
+ * AST and adds its own profile rules; it does not parse text itself.
+ *
  * Deliberately dependency-free and self-contained in one module so the
  * compiled output can be embedded verbatim by editor tooling (the VS Code
  * IDEL language extension bundles dist/index.js). The only import is the
@@ -51,7 +55,7 @@ export interface Block {
 export interface UseImport {
   kind: "use";
   source: StructureValue;
-  alias: string;
+  alias: string | null;
   span: Span;
 }
 
@@ -71,17 +75,20 @@ export interface StructureDiagnostic {
 
 export class StructureError extends Error {
   readonly position: Position;
+  /** Stable machine-readable reason, e.g. `IDEL_STRUCTURE_DUPLICATE_FIELD`. */
+  readonly code: string;
 
-  constructor(message: string, position: Position) {
+  constructor(message: string, position: Position, code = "IDEL_STRUCTURE_INVALID") {
     super(`${position.line}:${position.column} ${message}`);
     this.name = "StructureError";
     this.position = position;
+    this.code = code;
   }
 }
 
 type TokenType =
   | "header"
-  | "ident"
+  | "word"
   | "string"
   | "number"
   | "lbrace"
@@ -101,153 +108,155 @@ interface Token {
   span: Span;
 }
 
-const IDENT_START = /[a-z_]/;
-const IDENT_PART = /[a-z0-9_]/;
+const PUNCTUATION: Record<string, TokenType> = {
+  "{": "lbrace",
+  "}": "rbrace",
+  "[": "lbracket",
+  "]": "rbracket",
+  "(": "lparen",
+  ")": "rparen",
+  ",": "comma",
+  "=": "equals",
+  ".": "dot",
+};
+
+const SIMPLE_ESCAPES: Record<string, string> = {
+  '"': '"',
+  "\\": "\\",
+  "/": "/",
+  b: "\b",
+  f: "\f",
+  n: "\n",
+  r: "\r",
+  t: "\t",
+};
+
+/** Whitespace and `#` or `//` comments. */
+const TRIVIA = /(?:\s+|#[^\n]*|\/\/[^\n]*)+/uy;
+const NUMBER = /-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:e[+-]?[0-9]+)?/y;
+/** Everything up to a delimiter, so an invalid name is reported as a whole. */
+const WORD = /(?:(?!\/\/)[^\s{}[\]()=,"#])+/uy;
+const WORD_CHARACTERS = /^[A-Za-z_@][A-Za-z0-9_.:@/-]*$/;
+
+const NAME = /^[a-z_][a-z0-9_]*(?:\.[a-z_][a-z0-9_]*)*$/;
+/** Enum values may have numeric segments, e.g. `http.status.301`. */
+const VALUE_NAME = /^[a-z_][a-z0-9_]*(?:\.[a-z0-9_]+)*$/;
+const ALIAS = /^[a-z_][a-z0-9_]*$/;
 
 class Tokenizer {
   private readonly source: string;
   private offset = 0;
   private line = 1;
-  private column = 1;
+  private lineStart = 0;
 
   constructor(source: string) {
     this.source = source;
   }
 
   private position(): Position {
-    return { line: this.line, column: this.column, offset: this.offset };
+    return { line: this.line, column: this.offset - this.lineStart + 1, offset: this.offset };
   }
 
-  private advance(): string {
-    const character = this.source[this.offset] as string;
-    this.offset += 1;
-    if (character === "\n") {
+  private match(pattern: RegExp): string | undefined {
+    pattern.lastIndex = this.offset;
+    return pattern.exec(this.source)?.[0];
+  }
+
+  /** Move past `text`, which starts at the current offset. */
+  private advance(text: string): void {
+    for (let at = text.indexOf("\n"); at !== -1; at = text.indexOf("\n", at + 1)) {
       this.line += 1;
-      this.column = 1;
-    } else {
-      this.column += 1;
+      this.lineStart = this.offset + at + 1;
     }
-    return character;
+    this.offset += text.length;
   }
 
   tokenize(): Token[] {
-    const tokens: Token[] = [];
-    while (this.offset < this.source.length) {
-      const character = this.source[this.offset] as string;
-      if (character === " " || character === "\t" || character === "\r" || character === "\n") {
-        this.advance();
-        continue;
-      }
-      if (character === "#") {
-        while (this.offset < this.source.length && this.source[this.offset] !== "\n") this.advance();
-        continue;
-      }
-      const start = this.position();
-      if (character === "@") {
-        let text = "";
-        this.advance();
-        while (this.offset < this.source.length && IDENT_PART.test(this.source[this.offset] as string)) {
-          text += this.advance();
-        }
-        if (text !== "idel") {
-          throw new StructureError(`unknown directive "@${text}"`, start);
-        }
-        tokens.push({ type: "header", text: `@${text}`, span: { start, end: this.position() } });
-        continue;
-      }
-      if (character === '"') {
-        this.advance();
-        let value = "";
-        for (;;) {
-          if (this.offset >= this.source.length) {
-            throw new StructureError("unterminated string", start);
-          }
-          const next = this.advance();
-          if (next === "\n") throw new StructureError("unterminated string", start);
-          if (next === '"') break;
-          if (next === "\\") {
-            if (this.offset >= this.source.length) {
-              throw new StructureError("unterminated string escape", start);
-            }
-            const escaped = this.advance();
-            if (escaped === '"' || escaped === "\\") value += escaped;
-            else if (escaped === "b") value += "\b";
-            else if (escaped === "f") value += "\f";
-            else if (escaped === "n") value += "\n";
-            else if (escaped === "r") value += "\r";
-            else if (escaped === "t") value += "\t";
-            else if (escaped === "u") {
-              const hex = this.source.slice(this.offset, this.offset + 4);
-              if (!/^[0-9a-fA-F]{4}$/.test(hex)) {
-                throw new StructureError("invalid unicode string escape", start);
-              }
-              for (let index = 0; index < 4; index += 1) this.advance();
-              value += String.fromCharCode(Number.parseInt(hex, 16));
-            }
-            else throw new StructureError(`unsupported string escape "\\${escaped}"`, start);
-            continue;
-          }
-          value += next;
-        }
-        tokens.push({ type: "string", text: value, span: { start, end: this.position() } });
-        continue;
-      }
-      if (/[0-9]/.test(character)) {
-        let text = "";
-        while (this.offset < this.source.length && /[0-9.]/.test(this.source[this.offset] as string)) {
-          text += this.advance();
-        }
-        if (!/^[0-9]+(\.[0-9]+)*$/.test(text)) {
-          throw new StructureError(`invalid number "${text}"`, start);
-        }
-        tokens.push({ type: "number", text, span: { start, end: this.position() } });
-        continue;
-      }
-      if (IDENT_START.test(character)) {
-        let text = "";
-        while (this.offset < this.source.length && IDENT_PART.test(this.source[this.offset] as string)) {
-          text += this.advance();
-        }
-        while (
-          this.source[this.offset] === "." &&
-          this.offset + 1 < this.source.length &&
-          IDENT_START.test(this.source[this.offset + 1] as string)
-        ) {
-          text += this.advance();
-          while (this.offset < this.source.length && IDENT_PART.test(this.source[this.offset] as string)) {
-            text += this.advance();
-          }
-        }
-        tokens.push({ type: "ident", text, span: { start, end: this.position() } });
-        continue;
-      }
-      if (/[A-Z]/.test(character)) {
-        throw new StructureError(
-          "IDEL Structure identifiers are lowercase; uppercase is not permitted",
-          start,
-        );
-      }
-      const single: Record<string, TokenType> = {
-        "{": "lbrace",
-        "}": "rbrace",
-        "[": "lbracket",
-        "]": "rbracket",
-        "(": "lparen",
-        ")": "rparen",
-        ",": "comma",
-        "=": "equals",
-        ".": "dot",
-      };
-      const type = single[character];
-      if (!type) {
-        throw new StructureError(`unexpected character "${character}"`, start);
-      }
-      this.advance();
-      tokens.push({ type, text: character, span: { start, end: this.position() } });
+    if (this.source.charCodeAt(0) === 0xfeff) {
+      throw new StructureError(
+        "UTF-8 byte order marks are forbidden",
+        this.position(),
+        "IDEL_STRUCTURE_BOM_FORBIDDEN",
+      );
     }
-    const end = this.position();
-    tokens.push({ type: "eof", text: "", span: { start: end, end } });
-    return tokens;
+    const tokens: Token[] = [];
+    for (;;) {
+      const trivia = this.match(TRIVIA);
+      if (trivia) this.advance(trivia);
+      const start = this.position();
+      if (this.offset >= this.source.length) {
+        tokens.push({ type: "eof", text: "", span: { start, end: start } });
+        return tokens;
+      }
+      const { type, text } = this.readToken(start);
+      tokens.push({ type, text, span: { start, end: this.position() } });
+    }
+  }
+
+  private readToken(start: Position): { type: TokenType; text: string } {
+    const character = this.source[this.offset] as string;
+    const punctuation = PUNCTUATION[character];
+    if (punctuation) {
+      this.advance(character);
+      return { type: punctuation, text: character };
+    }
+    if (character === '"') return { type: "string", text: this.readString(start) };
+
+    const number = this.match(NUMBER);
+    if (number !== undefined) {
+      this.advance(number);
+      const rest = this.match(WORD);
+      if (rest !== undefined) {
+        throw new StructureError(`invalid number "${number}${rest}"`, start, "IDEL_STRUCTURE_INVALID_NUMBER");
+      }
+      return { type: "number", text: number };
+    }
+
+    const word = this.match(WORD) ?? character;
+    if (word === "@idel") {
+      this.advance(word);
+      return { type: "header", text: word };
+    }
+    if (!WORD_CHARACTERS.test(word)) {
+      throw new StructureError(`unexpected text "${word}"`, start, "IDEL_STRUCTURE_INVALID_TOKEN");
+    }
+    this.advance(word);
+    return { type: "word", text: word };
+  }
+
+  private readString(start: Position): string {
+    const unterminated = (): never => {
+      throw new StructureError("unterminated string", start, "IDEL_STRUCTURE_UNCLOSED_STRING");
+    };
+    const invalid = (reason: string): never => {
+      throw new StructureError(reason, start, "IDEL_STRUCTURE_INVALID_STRING");
+    };
+    let value = "";
+    this.offset += 1;
+    for (;;) {
+      const character = this.source[this.offset];
+      if (character === undefined || character === "\n") return unterminated();
+      this.offset += 1;
+      if (character === '"') return value;
+      if (character !== "\\") {
+        if (character < " " && character !== "\t" && character !== "\r") {
+          invalid("control characters in strings must be escaped");
+        }
+        value += character;
+        continue;
+      }
+      const escaped = this.source[this.offset];
+      if (escaped === undefined || escaped === "\n") return unterminated();
+      this.offset += 1;
+      if (escaped === "u") {
+        const hex = this.source.slice(this.offset, this.offset + 4);
+        if (!/^[0-9a-fA-F]{4}$/.test(hex)) invalid("invalid unicode string escape");
+        this.offset += 4;
+        value += String.fromCharCode(Number.parseInt(hex, 16));
+        continue;
+      }
+      value += SIMPLE_ESCAPES[escaped] ?? invalid(`unsupported string escape "\\${escaped}"`);
+    }
   }
 }
 
@@ -259,154 +268,209 @@ class Parser {
     this.tokens = tokens;
   }
 
-  private peek(): Token {
-    return this.tokens[this.index] as Token;
+  private peek(ahead = 0): Token {
+    return (this.tokens[this.index + ahead] ?? this.tokens.at(-1)) as Token;
   }
 
   private next(): Token {
-    const token = this.tokens[this.index] as Token;
+    const token = this.peek();
     if (token.type !== "eof") this.index += 1;
     return token;
   }
 
-  private expect(type: TokenType, description: string): Token {
+  private expect(type: TokenType, description: string, code = "IDEL_STRUCTURE_UNEXPECTED_TOKEN"): Token {
     const token = this.peek();
     if (token.type !== type) {
-      throw new StructureError(
-        `expected ${description}, found ${token.type === "eof" ? "end of file" : `"${token.text}"`}`,
-        token.span.start,
-      );
+      throw new StructureError(`expected ${description}, found ${describeToken(token)}`, token.span.start, code);
     }
     return this.next();
+  }
+
+  /** Check a word against the form its position requires. */
+  private named(token: Token, form: RegExp, what: string, code: string): string {
+    if (!form.test(token.text)) {
+      throw new StructureError(
+        `"${token.text}" is not a valid ${what}; IDEL Structure identifiers are lowercase snake_case`,
+        token.span.start,
+        code,
+      );
+    }
+    return token.text;
   }
 
   parseDocument(): StructureDocument {
     const header = this.peek();
     if (header.type !== "header") {
-      throw new StructureError('an IDEL Structure document must begin with "@idel <version>"', header.span.start);
+      throw new StructureError(
+        'an IDEL Structure document must begin with "@idel <version>"',
+        header.span.start,
+        "IDEL_STRUCTURE_HEADER_REQUIRED",
+      );
     }
     this.next();
-    const version = this.expect("number", "a structure language version");
-    const entries: Entry[] = [];
-    while (this.peek().type !== "eof") {
-      entries.push(this.parseEntry());
+    const version = this.expect("number", "a structure language version", "IDEL_STRUCTURE_VERSION_REQUIRED");
+    if (version.text !== "1.0") {
+      throw new StructureError(
+        `unsupported IDEL Structure version ${version.text}`,
+        version.span.start,
+        "IDEL_STRUCTURE_UNSUPPORTED_VERSION",
+      );
     }
-    return { kind: "document", version: version.text, entries };
+    return { kind: "document", version: version.text, entries: this.parseEntries("eof") };
+  }
+
+  /** Parse entries up to `end`, which is left for the caller. */
+  private parseEntries(end: "eof" | "rbrace", block?: Token): Entry[] {
+    const entries: Entry[] = [];
+    const assigned = new Set<string>();
+    while (this.peek().type !== end) {
+      if (block && this.peek().type === "eof") {
+        throw new StructureError(
+          `block "${block.text}" is never closed`,
+          block.span.start,
+          "IDEL_STRUCTURE_UNCLOSED_BLOCK",
+        );
+      }
+      const entry = this.parseEntry();
+      if (entry.kind === "assignment") {
+        // Readers would otherwise disagree on whether the first or last wins.
+        if (assigned.has(entry.key)) {
+          throw new StructureError(
+            `field "${entry.key}" is assigned more than once`,
+            entry.span.start,
+            "IDEL_STRUCTURE_DUPLICATE_FIELD",
+          );
+        }
+        assigned.add(entry.key);
+      }
+      entries.push(entry);
+    }
+    return entries;
   }
 
   private parseEntry(): Entry {
-    const name = this.expect("ident", "a block verb or assignment key");
-    if (name.text === "use" && this.peek().type === "ident") {
-      const source = this.parseValue();
-      const keyword = this.expect("ident", '"as"');
-      if (keyword.text !== "as") {
-        throw new StructureError(`expected "as", found "${keyword.text}"`, keyword.span.start);
-      }
-      const alias = this.expect("ident", "an import alias");
-      return {
-        kind: "use",
-        source,
-        alias: alias.text,
-        span: { start: name.span.start, end: alias.span.end },
-      };
-    }
+    const name = this.expect("word", "a block verb or assignment key", "IDEL_STRUCTURE_COMMAND_EXPECTED");
     const after = this.peek();
+    if (name.text === "use" && (after.type === "word" || (after.type === "string" && this.peek(1).type !== "lbrace"))) {
+      return this.parseUse(name);
+    }
     if (after.type === "equals") {
+      const key = this.named(name, NAME, "field path", "IDEL_STRUCTURE_INVALID_FIELD_PATH");
       this.next();
       const value = this.parseValue();
-      return {
-        kind: "assignment",
-        key: name.text,
-        value,
-        span: { start: name.span.start, end: value.span.end },
-      };
+      return { kind: "assignment", key, value, span: { start: name.span.start, end: value.span.end } };
     }
-    let label: string | null = null;
-    if (after.type === "string") {
-      label = this.next().text;
-    }
-    this.expect("lbrace", 'an assignment "=", a block label, or "{"');
-    const entries: Entry[] = [];
-    while (this.peek().type !== "rbrace") {
-      if (this.peek().type === "eof") {
-        throw new StructureError(`block "${name.text}" is never closed`, name.span.start);
-      }
-      entries.push(this.parseEntry());
-    }
+    const verb = this.named(name, NAME, "command name", "IDEL_STRUCTURE_INVALID_COMMAND_NAME");
+    const label = after.type === "string" ? this.next().text : null;
+    this.expect("lbrace", 'an assignment "=", a block label, or "{"', "IDEL_STRUCTURE_BLOCK_REQUIRED");
+    const entries = this.parseEntries("rbrace", name);
     const close = this.next();
+    return { kind: "block", verb, label, entries, span: { start: name.span.start, end: close.span.end } };
+  }
+
+  private parseUse(keyword: Token): UseImport {
+    const source = this.parseValue();
+    if (this.peek().type !== "word" || this.peek().text !== "as") {
+      return { kind: "use", source, alias: null, span: { start: keyword.span.start, end: source.span.end } };
+    }
+    this.next();
+    const alias = this.expect("word", "an import alias", "IDEL_STRUCTURE_ALIAS_REQUIRED");
     return {
-      kind: "block",
-      verb: name.text,
-      label,
-      entries,
-      span: { start: name.span.start, end: close.span.end },
+      kind: "use",
+      source,
+      alias: this.named(alias, ALIAS, "alias", "IDEL_STRUCTURE_INVALID_ALIAS"),
+      span: { start: keyword.span.start, end: alias.span.end },
     };
   }
 
   private parseValue(): StructureValue {
-    const token = this.peek();
-    if (token.type === "string") {
-      this.next();
-      return { kind: "string", value: token.text, span: token.span };
-    }
-    if (token.type === "number") {
-      this.next();
-      return { kind: "number", value: Number(token.text), span: token.span };
-    }
-    if (token.type === "lbracket") {
-      this.next();
-      const items: StructureValue[] = [];
-      while (this.peek().type !== "rbracket") {
-        if (this.peek().type === "eof") {
-          throw new StructureError("list is never closed", token.span.start);
-        }
-        items.push(this.parseValue());
-        if (this.peek().type === "comma") this.next();
+    const token = this.next();
+    switch (token.type) {
+      case "string":
+        return { kind: "string", value: token.text, span: token.span };
+      case "number":
+        return { kind: "number", value: exactNumber(token), span: token.span };
+      case "lbracket": {
+        const { values, end } = this.parseValues("rbracket", token, "list");
+        return { kind: "list", items: values, span: { start: token.span.start, end } };
       }
-      const close = this.next();
-      return { kind: "list", items, span: { start: token.span.start, end: close.span.end } };
+      case "word":
+        return this.parseWordValue(token);
+      default:
+        throw new StructureError(
+          `expected a value, found ${describeToken(token)}`,
+          token.span.start,
+          "IDEL_STRUCTURE_EXPRESSION_EXPECTED",
+        );
     }
-    if (token.type === "ident") {
-      this.next();
-      if (token.text === "true" || token.text === "false") {
-        return { kind: "boolean", value: token.text === "true", span: token.span };
-      }
-      if (this.peek().type !== "lparen") {
-        return { kind: "token", name: token.text, span: token.span };
-      }
-      const args = this.parseArguments();
-      const chain: ChainSegment[] = [];
-      let end = (this.tokens[this.index - 1] as Token).span.end;
-      while (this.peek().type === "dot") {
-        this.next();
-        const method = this.expect("ident", "a chained call name");
-        if (this.peek().type !== "lparen") {
-          throw new StructureError(`chained segment "${method.text}" must be a call`, method.span.start);
-        }
-        chain.push({ name: method.text, args: this.parseArguments() });
-        end = (this.tokens[this.index - 1] as Token).span.end;
-      }
-      return { kind: "call", name: token.text, args, chain, span: { start: token.span.start, end } };
-    }
-    throw new StructureError(
-      `expected a value, found ${token.type === "eof" ? "end of file" : `"${token.text}"`}`,
-      token.span.start,
-    );
   }
 
-  private parseArguments(): StructureValue[] {
-    const open = this.expect("lparen", '"("');
-    const args: StructureValue[] = [];
-    while (this.peek().type !== "rparen") {
-      if (this.peek().type === "eof") {
-        throw new StructureError("call is never closed", open.span.start);
+  private parseWordValue(token: Token): StructureValue {
+    if (token.text === "true" || token.text === "false") {
+      return { kind: "boolean", value: token.text === "true", span: token.span };
+    }
+    if (this.peek().type !== "lparen") {
+      const name = this.named(token, VALUE_NAME, "native value", "IDEL_STRUCTURE_INVALID_NATIVE_VALUE");
+      return { kind: "token", name, span: token.span };
+    }
+    const name = this.named(token, NAME, "constructor", "IDEL_STRUCTURE_INVALID_CONSTRUCTOR");
+    const call = this.parseValues("rparen", this.next(), "call");
+    const chain: ChainSegment[] = [];
+    let end = call.end;
+    while (this.peek().type === "dot") {
+      this.next();
+      const method = this.expect("word", "a chained call name");
+      const methodName = this.named(method, NAME, "chained call", "IDEL_STRUCTURE_INVALID_CONSTRUCTOR");
+      if (this.peek().type !== "lparen") {
+        throw new StructureError(
+          `chained segment "${methodName}" must be a call`,
+          method.span.start,
+          "IDEL_STRUCTURE_UNEXPECTED_TOKEN",
+        );
       }
-      args.push(this.parseValue());
+      const segment = this.parseValues("rparen", this.next(), "call");
+      chain.push({ name: methodName, args: segment.values });
+      end = segment.end;
+    }
+    return { kind: "call", name, args: call.values, chain, span: { start: token.span.start, end } };
+  }
+
+  /** Values up to and including `close`. Commas between them are optional. */
+  private parseValues(
+    close: "rbracket" | "rparen",
+    open: Token,
+    what: string,
+  ): { values: StructureValue[]; end: Position } {
+    const values: StructureValue[] = [];
+    while (this.peek().type !== close) {
+      if (this.peek().type === "eof") {
+        throw new StructureError(`${what} is never closed`, open.span.start, "IDEL_STRUCTURE_UNEXPECTED_TOKEN");
+      }
+      values.push(this.parseValue());
       if (this.peek().type === "comma") this.next();
     }
-    this.next();
-    return args;
+    return { values, end: this.next().span.end };
   }
+}
+
+function describeToken(token: Token): string {
+  return token.type === "eof" ? "end of file" : `"${token.text}"`;
+}
+
+/** Reject literals a double cannot hold: two different sources must not share one digest. */
+function exactNumber(token: Token): number {
+  const value = Number(token.text);
+  const exact =
+    Number.isFinite(value) &&
+    (!Number.isInteger(value) || Number.isSafeInteger(value) || String(value) === token.text);
+  if (!exact) {
+    throw new StructureError(
+      `number ${token.text} is outside the supported range`,
+      token.span.start,
+      "IDEL_STRUCTURE_INVALID_NUMBER",
+    );
+  }
+  return value;
 }
 
 /** Parse an IDEL Structure document. Throws {@link StructureError} on invalid input. */
@@ -510,7 +574,8 @@ export function canonicalize(document: StructureDocument): string {
   const writeEntry = (entry: Entry, depth: number): void => {
     const indent = "  ".repeat(depth);
     if (entry.kind === "use") {
-      lines.push(`${indent}use ${writeValue(entry.source)} as ${entry.alias}`);
+      const alias = entry.alias === null ? "" : ` as ${entry.alias}`;
+      lines.push(`${indent}use ${writeValue(entry.source)}${alias}`);
       return;
     }
     if (entry.kind === "assignment") {
