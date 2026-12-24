@@ -699,7 +699,7 @@ async function applyConnectDialog() {
     await refreshServerHealth({ suppressSetup: true });
     dictionaryLoaded = false;
     await loadDictionary(true);
-    refreshLogs();
+    void refreshLogs();
     setConnectStatus(`Connected: ${currentApiLabel()}`, "ok");
     line(`Connected IDEL terminal to ${currentApiLabel()}`, "ok");
     closeConnectDialog();
@@ -739,7 +739,7 @@ async function resetConnectDialog() {
   storageRemove(API_BASE_KEY);
   if (connectUrl) connectUrl.value = location.origin;
   await refreshServerHealth({ suppressSetup: true }).catch(() => undefined);
-  refreshLogs();
+  void refreshLogs();
   setConnectStatus("Using local IDEL server.", "ok");
 }
 
@@ -4590,19 +4590,21 @@ async function consumeNativeStream(tab, generation, controller, source) {
     if (controller.signal.aborted) return;
     failureDetail = err?.message ?? String(err);
   } finally {
-    if (tab.native.generation !== generation || controller.signal.aborted || endedNormally) return;
-    if (!tab.native.closed) {
-      paneLine(
-        tab,
-        `native shell stream disconnected${failureDetail ? `: ${failureDetail}` : ""}`,
-        "err",
-      );
+    const lost = tab.native.generation === generation && !controller.signal.aborted && !endedNormally;
+    if (lost) {
+      if (!tab.native.closed) {
+        paneLine(
+          tab,
+          `native shell stream disconnected${failureDetail ? `: ${failureDetail}` : ""}`,
+          "err",
+        );
+      }
+      tab.native.streamDisconnected = true;
+      tab.native.stopping = false;
+      updateNativeShellUi(tab);
+      scheduleNativeSessionsRefresh();
+      if (tab.native.eventSource === source) tab.native.eventSource = null;
     }
-    tab.native.streamDisconnected = true;
-    tab.native.stopping = false;
-    updateNativeShellUi(tab);
-    scheduleNativeSessionsRefresh();
-    if (tab.native.eventSource === source) tab.native.eventSource = null;
   }
 }
 
@@ -5449,7 +5451,7 @@ async function runApprovedIdel(approvalId, approve) {
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
   renderOutcome(data);
-  refreshLogs();
+  void refreshLogs();
 }
 
 function describeResult(r) {
@@ -5534,7 +5536,7 @@ async function runIdel(command) {
     }
     else if (event === "error") line("Error: " + (data.error ?? "unknown"), "err");
   });
-  refreshLogs();
+  void refreshLogs();
 }
 
 async function runMultilineBatch(raw) {
@@ -5551,7 +5553,7 @@ async function runMultilineBatch(raw) {
       break;
     }
   }
-  refreshLogs();
+  void refreshLogs();
 }
 
 async function runBatchStep(command) {
@@ -5607,7 +5609,7 @@ async function runEditorCommand(command) {
   } catch (err) {
     line("Editor error: " + (err?.message ?? String(err)), "err");
   } finally {
-    refreshLogs();
+    void refreshLogs();
   }
 }
 
@@ -5819,7 +5821,7 @@ function renderInlineEditor(file, content, language) {
         status.textContent = "save blocked";
         renderOutcome(outcome);
       }
-      refreshLogs();
+      void refreshLogs();
     } catch (err) {
       status.textContent = "save failed";
       line("Editor save failed: " + (err?.message ?? String(err)), "err");
@@ -5853,7 +5855,7 @@ function renderInlineEditor(file, content, language) {
       setContent(body.content ?? "", body.language ?? languageForPath(state.file));
       status.textContent = "reloaded";
       updateFindInfo();
-      refreshLogs();
+      void refreshLogs();
     } catch (err) {
       status.textContent = "reload failed";
       line("Editor reload failed: " + (err?.message ?? String(err)), "err");
@@ -6280,7 +6282,7 @@ async function runLearnCommand(command) {
   } catch (err) {
     line("Learn error: " + (err?.message ?? String(err)), "err");
   } finally {
-    refreshLogs();
+    void refreshLogs();
   }
 }
 
@@ -6554,7 +6556,7 @@ async function runAsk(intent, displayLine) {
     );
     appendAskTurnEvent(askTurn, "No response from agent.");
   }
-  refreshLogs();
+  void refreshLogs();
 }
 
 /** Render a real-run approval card with Approve / Auto approve / Decline buttons. */
@@ -6645,7 +6647,7 @@ function renderCompletions() {
   if (!completions.length) return hideCompletions();
   completionsEl.innerHTML = "";
   if (compSel >= visibleCompletionCount()) compSel = visibleCompletionCount() - 1;
-  completions.slice(0, COMPLETION_LIMIT).forEach((c, i) => {
+  completions.slice(0, COMPLETION_LIMIT).forEach((c) => {
     const li = document.createElement("li");
     li.textContent = c;
     li.addEventListener("mousedown", (e) => {
@@ -7406,7 +7408,7 @@ async function runIdelInput(value) {
 async function boot() {
   await refreshServerHealth().catch(() => undefined);
   setMode(mode, { suppressSetup: true });
-  refreshLogs();
+  void refreshLogs();
   if (!storageGet(SETUP_DISMISSED_KEY)) {
     window.setTimeout(() => void openSetupChecklist(), 450);
   }
@@ -7429,4 +7431,4 @@ initWelcomeActions();
 initPageRefreshGuard();
 setServerPlatform("");
 setMultilineBatch(false);
-boot();
+void boot();

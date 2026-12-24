@@ -1,0 +1,28 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "categories": { "correctness": "error" },
+  "env": { "node": true, "browser": true, "es2024": true },
+  "ignorePatterns": [
+    "**/dist/**",
+    "**/vendor/**",
+    "packages/cli/web/**",
+    "packages/vscode-idel-language/lib/**"
+  ],
+  "rules": {
+    "eslint/no-control-regex": "off",
+    "eslint/preserve-caught-error": "error",
+    "typescript/await-thenable": "error",
+    "typescript/no-base-to-string": "off",
+    "typescript/no-floating-promises": "error",
+    "typescript/no-meaningless-void-operator": "off",
+    "typescript/no-misused-promises": ["error", { "checksVoidReturn": false }],
+    "typescript/require-array-sort-compare": "off",
+    "typescript/switch-exhaustiveness-check": ["error", { "considerDefaultExhaustiveForUnions": true }]
+  },
+  "overrides": [
+    {
+      "files": ["website/**/*.test.mjs", "desktop/**/*.test.cjs"],
+      "rules": { "typescript/no-floating-promises": "off" }
+    }
+  ]
+}

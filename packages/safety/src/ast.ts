@@ -12,7 +12,6 @@ import type {
   AnyAst,
   CommandAst,
   CommandDef,
-  NativeCommandAst,
   ParamValue,
   RiskAssessment,
   RiskFinding,

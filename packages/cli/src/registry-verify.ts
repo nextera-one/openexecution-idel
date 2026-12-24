@@ -35,7 +35,7 @@ export async function loadTrustedRegistryKeys(
     parsed = JSON.parse(await readFile(path, "utf8")) as unknown;
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
-    throw new Error(`cannot read registry trust store ${path}: ${(error as Error).message}`);
+    throw new Error(`cannot read registry trust store ${path}: ${(error as Error).message}`, { cause: error });
   }
 
   if (!parsed || typeof parsed !== "object") {
@@ -293,7 +293,7 @@ async function readDefs(path: string): Promise<CommandDef[]> {
   try {
     parsed = JSON.parse(await readFile(path, "utf8")) as unknown;
   } catch (error) {
-    throw new Error(`cannot read official defs ${path}: ${(error as Error).message}`);
+    throw new Error(`cannot read official defs ${path}: ${(error as Error).message}`, { cause: error });
   }
   if (Array.isArray(parsed)) return parsed as CommandDef[];
   if (parsed && typeof parsed === "object") return [parsed as CommandDef];
@@ -311,7 +311,7 @@ async function readManifest(path: string): Promise<ManifestRead> {
     parsed = JSON.parse(await readFile(path, "utf8")) as unknown;
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return { kind: "missing" };
-    throw new Error(`cannot read manifest ${path}: ${(error as Error).message}`);
+    throw new Error(`cannot read manifest ${path}: ${(error as Error).message}`, { cause: error });
   }
   if (!parsed || typeof parsed !== "object") {
     return { kind: "invalid", detail: "malformed signature manifest" };

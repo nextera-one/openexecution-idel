@@ -335,7 +335,7 @@ describe("admission", () => {
     const deps = dependencies([]);
     const denied = await runRequestSource(runRequestSource_(), deps);
     expect(denied.refusal).toBe("capability_denied:user.create");
-    expect(await deps.nonces.seen("018f3c6a-9d2e-7f41-b5aa-3e8d1c2b4a90")).toBe(false);
+    expect(deps.nonces.seen("018f3c6a-9d2e-7f41-b5aa-3e8d1c2b4a90")).toBe(false);
   });
 });
 

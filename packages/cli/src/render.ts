@@ -40,7 +40,7 @@ function riskColor(level: RiskLevel, s: string): string {
  * reason, what changed, and where the log is.
  */
 export function render(outcome: RuntimeOutcome): string {
-  const { record, result, risk, decision, plan } = outcome;
+  const { record, result, risk, decision } = outcome;
   const lines: string[] = [];
 
   lines.push(color.bold(`Command: ${record.command}`));
@@ -53,7 +53,6 @@ export function render(outcome: RuntimeOutcome): string {
   lines.push(riskColor(risk.level, formatRisk(risk)));
   lines.push(formatDecision(decision));
   lines.push(describeOutcome(record.result));
-  void plan;
 
   // Command output (stdout/stderr) when something actually ran.
   if (result) {

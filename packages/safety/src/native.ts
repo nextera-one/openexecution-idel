@@ -58,7 +58,7 @@ const PATTERNS: readonly NativePattern[] = [
   {
     code: "native-posix-system-delete",
     level: "CRITICAL",
-    re: /\b(?:rm|rmdir|shred)\b[^\n;&|]*(?:^|\s)["']?(?:\/etc|\/usr|\/bin|\/sbin|\/boot|\/lib(?:64)?|\/var|\/System|\/Library)(?:[\/\s"']|$)/im,
+    re: /\b(?:rm|rmdir|shred)\b[^\n;&|]*(?:^|\s)["']?(?:\/etc|\/usr|\/bin|\/sbin|\/boot|\/lib(?:64)?|\/var|\/System|\/Library)(?:[/\s"']|$)/im,
     message: "native destructive command targeting an OS-managed POSIX/macOS tree",
   },
   {

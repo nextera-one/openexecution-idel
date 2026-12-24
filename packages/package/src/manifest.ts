@@ -237,9 +237,8 @@ function compilePackageManifest(
         );
       }
       const permissionFields = fields(command);
-      const item: Record<string, unknown> = {
-        ...(command.label === undefined ? {} : { resource: command.label }),
-      };
+      const item: Record<string, unknown> =
+        command.label === undefined ? {} : { resource: command.label };
       for (const [path, value] of Object.entries(permissionFields)) {
         item[toCamelCase(path)] = plainValue(value);
       }

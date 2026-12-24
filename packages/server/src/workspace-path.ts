@@ -83,7 +83,7 @@ export function resolveWorkspaceFile(
     if (err instanceof Error && !isMissingPathError(err)) throw err;
     const parent = realpathSync.native(dirname(lexical));
     if (!isWithinWorkspace(root, parent)) {
-      throw new Error("editor file parent resolves outside the configured workspace root");
+      throw new Error("editor file parent resolves outside the configured workspace root", { cause: err });
     }
     return lexical;
   }

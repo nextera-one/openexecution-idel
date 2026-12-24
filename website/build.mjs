@@ -2,7 +2,7 @@ import {createHash} from 'node:crypto';
 import {applyStaticReadingUI,copyStaticReadingStyles} from './reading/scripts/static-reading-ui.mjs';
 import {copyReadingAssets} from './reading/scripts/reading-ui.mjs';
 import {pageMetadata} from './seo.mjs';
-import {copyFile,mkdir,readFile,rm,writeFile,readdir} from 'node:fs/promises';
+import {copyFile,mkdir,readFile,rm,writeFile} from 'node:fs/promises';
 import {join,resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {marked} from './vendor/marked/marked.mjs';
@@ -56,7 +56,7 @@ export async function build({adaptersDir}={}){
   await rm(outputRoot,{recursive:true,force:true});await mkdir(outputRoot,{recursive:true});
   for(const [path,title,content]of pages){await mkdir(join(outputRoot,path),{recursive:true});await writeFile(join(outputRoot,path,'index.html'),page(title,path,content));}
   await mkdir(join(outputRoot,'vendor'),{recursive:true});await mkdir(join(outputRoot,'downloads'),{recursive:true});
-  await Promise.all([copyFile(join(website,'site.css'),join(outputRoot,'site.css')),copyFile(join(website,'opp.json'),join(outputRoot,'opp.json')),copyFile(join(root,'LICENSE'),join(outputRoot,'LICENSE')),copyFile(join(root,'README.md'),join(outputRoot,'README.md')),copyFile(join(website,'vendor/marked/LICENSE'),join(outputRoot,'vendor/marked-LICENSE')),writeFile(join(outputRoot,'downloads/idel-pilot-v1.zip'),await fixtureZip())]);
+  await Promise.all([copyFile(join(website,'site.css'),join(outputRoot,'site.css')),copyFile(join(website,'opp.json'),join(outputRoot,'opp.json')),copyFile(join(root,'LICENSE'),join(outputRoot,'LICENSE')),copyFile(join(root,'README.md'),join(outputRoot,'README.md')),copyFile(join(website,'vendor/marked/LICENSE'),join(outputRoot,'vendor/marked-LICENSE')),fixtureZip().then(zip=>writeFile(join(outputRoot,'downloads/idel-pilot-v1.zip'),zip))]);
   for(const file of Object.values(toolRecordPaths))await copyFile(join(website,file),join(outputRoot,file));
   const adapter=adaptersDir?await mountAdapterArtifact(adaptersDir,join(outputRoot,'adapters'),pin):null;
   await writeFile(join(outputRoot,'composition.json'),JSON.stringify({runtime_repository:'nextera-one/openexecution-idel',adapters:adapter},null,2)+'\n');

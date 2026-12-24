@@ -187,7 +187,7 @@ export function redactString(s: string): string {
   // We only consume a following value that isn't itself another flag.
   out = out.replace(
     /(--?[A-Za-z0-9][A-Za-z0-9_-]*)(\s+)("[^"]*"|'[^']*'|(?!-)\S+)/g,
-    (match, flag: string, gap: string, rawVal: string) => {
+    (match, flag: string, gap: string) => {
       const key = flag.replace(/^-+/, "");
       if (isSensitiveKey(key)) {
         return `${flag}${gap}${REDACTED}`;

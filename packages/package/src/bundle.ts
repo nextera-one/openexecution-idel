@@ -394,7 +394,6 @@ function toPackagePath(path: string): string {
 }
 
 function mediaTypeFor(path: string): string {
-  const extension = basename(path).toLowerCase();
   if (path.endsWith(".idel")) return "text/vnd.idel.structure;version=1";
   if (path.endsWith(".json")) return "application/json";
   if (path.endsWith(".yaml") || path.endsWith(".yml")) return "application/yaml";

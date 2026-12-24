@@ -342,13 +342,13 @@ async function readDrafts(path: string): Promise<CommandDef[]> {
     if ((err as NodeJS.ErrnoException).code === "ENOENT") {
       return [];
     }
-    throw new Error(`cannot read drafts at ${path}: ${(err as Error).message}`);
+    throw new Error(`cannot read drafts at ${path}: ${(err as Error).message}`, { cause: err });
   }
   let parsed: unknown;
   try {
     parsed = JSON.parse(raw);
   } catch (err) {
-    throw new Error(`invalid JSON in ${path}: ${(err as Error).message}`);
+    throw new Error(`invalid JSON in ${path}: ${(err as Error).message}`, { cause: err });
   }
   if (!Array.isArray(parsed)) {
     throw new Error(`expected an array of command defs in ${path}`);

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {readFile,stat,mkdtemp,writeFile,mkdir,rm,symlink} from 'node:fs/promises';
+import {readFile,stat,mkdtemp,writeFile,rm,symlink} from 'node:fs/promises';
 import {fileURLToPath} from 'node:url';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
