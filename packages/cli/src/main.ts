@@ -2,7 +2,7 @@ import { hostname, userInfo, platform, homedir } from "node:os";
 import { readFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
 import { splitBatch } from "@openexecution/parser";
 import { Runtime } from "@openexecution/runtime";
@@ -36,6 +36,9 @@ import {
 import { parseLearnCommand } from "./learn-command.js";
 import { runFunction, verifyExecution } from "./function-command.js";
 import { HELP_TEXT, VERSION } from "./help.js";
+import { runPackageCommand } from "./package-command.js";
+import { runUniversalCommand } from "./universal-command.js";
+import { loadStructureExecutionPlan } from "./structure-runner.js";
 
 /** Process entry point. Returns the desired process exit code. */
 export async function main(argv: string[]): Promise<number> {
@@ -64,6 +67,24 @@ export async function main(argv: string[]): Promise<number> {
   if (inv.mode === "version") {
     process.stdout.write(`idel ${VERSION}\n`);
     return 0;
+  }
+  if (inv.mode === "package") {
+    const output = await runPackageCommand(inv);
+    if (output.exitCode === 0) {
+      process.stdout.write(output.text);
+    } else {
+      process.stderr.write(output.text);
+    }
+    return output.exitCode;
+  }
+  if (inv.mode === "universal") {
+    const output = await runUniversalCommand(inv);
+    if (output.exitCode === 0) {
+      process.stdout.write(output.text);
+    } else {
+      process.stderr.write(output.text);
+    }
+    return output.exitCode;
   }
 
   // `idel learn <cli>` introspects an installed CLI and drafts IDEL defs. It
@@ -161,6 +182,31 @@ export async function main(argv: string[]): Promise<number> {
     const suggestions = complete(inv.command, runtime.reg, process.cwd());
     process.stdout.write(suggestions.join("\n") + (suggestions.length ? "\n" : ""));
     return 0;
+  }
+
+  if (inv.mode === "structure-run") {
+    try {
+      const plan = await loadStructureExecutionPlan(inv.command);
+      if (!inv.flags.json) {
+        process.stdout.write(
+          color.gray(
+            `Running ${plan.workflow} from ${plan.source} (${plan.digest})\n`,
+          ),
+        );
+      }
+      return runBatch(
+        runtime,
+        plan.commands,
+        { ...makeContext(inv.flags), cwd: dirname(plan.source) },
+        inv.flags.json,
+      );
+    } catch (error) {
+      const typed = error as Error & { code?: string };
+      process.stderr.write(
+        `${typed.code ?? "IDEL_RUN_FAILED"}: ${typed.message}\n`,
+      );
+      return 2;
+    }
   }
 
   if (inv.mode === "terminal") {

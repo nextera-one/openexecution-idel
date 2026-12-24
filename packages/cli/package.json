@@ -28,6 +28,8 @@
     "@openexecution/registry": "workspace:*",
     "@openexecution/parser": "workspace:*",
     "@openexecution/openlogs": "workspace:*",
+    "@openexecution/package": "workspace:*",
+    "@openexecution/structure": "workspace:*",
     "@openexecution/policy": "workspace:*",
     "@openexecution/server": "workspace:*",
     "@openexecution/agent": "workspace:*",
