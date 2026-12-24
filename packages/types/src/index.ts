@@ -362,11 +362,18 @@ export interface OpenLogRecord {
   affectedPathsEstimate?: number;
   exitCode?: number;
   durationMs?: number;
-  /** One of: success | blocked_before_execution | failed | dry_run | approval_required. */
+  /**
+   * Links the `started` record written before a command runs to the record of
+   * its outcome. Absent on commands that never executed (blocked, dry run).
+   */
+  executionId?: string;
+  /** One of: started | success | blocked_before_execution | failed | dry_run | approval_required. */
   result: ExecutionOutcome;
 }
 
 export type ExecutionOutcome =
+  /** Audit-only: written before execution. Never a command's returned outcome. */
+  | "started"
   | "success"
   | "failed"
   | "blocked_before_execution"

@@ -34,6 +34,8 @@ export function formatDecision(decision: PolicyDecision): string {
 
 export function describeOutcome(outcome: ExecutionOutcome): string {
   switch (outcome) {
+    case "started":
+      return "Started. No outcome was recorded.";
     case "success":
       return "Executed successfully.";
     case "failed":

@@ -6998,7 +6998,7 @@ function renderAuditRecords() {
   const records = auditRecords.filter((record) => {
     if (filter === "attention") {
       return record.risk === "HIGH" || record.risk === "CRITICAL" ||
-        ["failed", "blocked_before_execution", "approval_required"].includes(record.result);
+        ["started", "failed", "blocked_before_execution", "approval_required"].includes(record.result);
     }
     if (filter === "agent") return record.source === "agent";
     if (filter === "writes") return record.dryRun === false && record.result === "success";
@@ -7030,7 +7030,7 @@ function auditRecordNode(record) {
   const source = document.createElement("span");
   source.className = record.source === "agent" ? "log-src-agent" : "";
   source.textContent = record.source;
-  meta.append(risk, ` · ${record.policyDecision} · ${record.result} · `, source);
+  meta.append(risk, ` · ${record.policyDecision} · ${record.result === "started" ? "started, no outcome yet" : record.result} · `, source);
   summary.append(command, meta);
 
   const body = document.createElement("dl");
@@ -7078,7 +7078,8 @@ async function verifyAuditLog() {
       return;
     }
     const count = result.records ?? result.recordCount ?? 0;
-    auditVerifyStatus.textContent = `Verified · ${count} record${count === 1 ? "" : "s"}`;
+    auditVerifyStatus.textContent =
+      `Verified · ${count} record${count === 1 ? "" : "s"}${result.anchor?.ok ? " · matches external copy" : ""}`;
     auditVerifyStatus.className = "ok";
   } catch {
     auditVerifyStatus.textContent = "Verification unavailable";

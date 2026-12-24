@@ -1,3 +1,5 @@
+import { randomBytes } from "node:crypto";
+
 import { parse } from "@openexecution/parser";
 import { Registry, coerceParams } from "@openexecution/registry";
 import {
@@ -698,36 +700,44 @@ export class Runtime {
       });
     }
 
+    if (!nativeShell && !adapter) {
+      return this.finish({
+        ast,
+        ctx,
+        risk,
+        decision,
+        plan,
+        result: {
+          exitCode: 1,
+          durationMs: 0,
+          stdout: "",
+          stderr: `No adapter bound for "${ast.command}".\n`,
+          simulated: false,
+        },
+        outcome: "failed",
+      });
+    }
+
+    // Record the intent before anything can change. If the process dies midway,
+    // the audit trail still shows what was started and that it never finished.
+    const executionId = dryRun
+      ? undefined
+      : await this.recordIntent({ ast, ctx, risk, decision, plan });
+
     // Execute.
     let result: ExecutionResult;
     try {
       if (nativeShell) {
         result = await execNativeShell(plan, { dryRun, cwd: ast.cwd });
-      } else if (adapter) {
+      } else {
         if (!dryRun && ast.command === "extract.archive") {
           await preflightArchiveExtraction(String(ast.params["file"] ?? ""), ast.cwd);
         }
-        result = await adapter.execute(plan, {
+        result = await adapter!.execute(plan, {
           dryRun,
           cwd: ast.cwd,
           interactive: ctx.interactive === true,
           approved: approvalGranted,
-        });
-      } else {
-        return this.finish({
-          ast,
-          ctx,
-          risk,
-          decision,
-          plan,
-          result: {
-            exitCode: 1,
-            durationMs: 0,
-            stdout: "",
-            stderr: `No adapter bound for "${ast.command}".\n`,
-            simulated: false,
-          },
-          outcome: "failed",
         });
       }
     } catch (err) {
@@ -745,6 +755,7 @@ export class Runtime {
           stderr: message,
           simulated: false,
         },
+        executionId,
         outcome: "failed",
       });
     }
@@ -755,7 +766,31 @@ export class Runtime {
         ? "success"
         : "failed";
 
-    return this.finish({ ast, ctx, risk, decision, plan, result, outcome });
+    return this.finish({ ast, ctx, risk, decision, plan, result, executionId, outcome });
+  }
+
+  /**
+   * Append the `started` record for a command about to execute and return the
+   * id its outcome record must carry. Nothing has run yet, so in fail-closed
+   * mode a failure here safely refuses the command without stopping the session.
+   */
+  private async recordIntent(
+    args: Pick<FinishArgs, "ast" | "ctx" | "risk" | "decision" | "plan">,
+  ): Promise<string | undefined> {
+    if (!this.openLogWriter) return undefined;
+    const executionId = `exec-${randomBytes(6).toString("hex")}`;
+    try {
+      await this.openLogWriter.append(buildRecord({ ...args, executionId, outcome: "started" }));
+    } catch (cause) {
+      const detail = (cause as Error)?.message ?? String(cause);
+      if (this.auditFailureMode !== "warn-and-continue") {
+        throw new Error(`Command was not executed: its audit record could not be written (${detail})`, { cause });
+      }
+      process.stderr.write(
+        `openlogs: failed to record this command before running it — audit trail is incomplete (${detail})\n`,
+      );
+    }
+    return executionId;
   }
 
   /** Fail closed when a structured POSIX value could be reinterpreted as an option. */
@@ -942,38 +977,9 @@ export class Runtime {
     };
   }
 
-  private async finish(args: {
-    ast: { command: string; params: CommandAst["params"] | Record<string, never>; source: CommandAst["source"]; cwd: string };
-    ctx: RuntimeContext;
-    risk: { level: RiskLevel; findings: RiskFinding[]; affected: number | undefined; assessment?: RiskAssessment };
-    decision: PolicyDecision;
-    plan?: ExecutionPlan;
-    result?: ExecutionResult;
-    outcome: ExecutionOutcome;
-  }): Promise<RuntimeOutcome> {
-    const { ast, ctx, risk, decision, plan, result, outcome } = args;
-
-    const record: OpenLogRecord = {
-      timestamp: new Date().toISOString(),
-      sessionId: ctx.sessionId,
-      user: ctx.user,
-      host: ctx.host,
-      os: ctx.os,
-      cwd: ctx.cwd,
-      source: ast.source,
-      command: ast.command,
-      ast: { command: ast.command, params: ast.params as CommandAst["params"] },
-      risk: risk.level,
-      riskFindings: risk.findings,
-      policyDecision: decision.action,
-      policyReason: decision.reason,
-      adapter: plan?.adapter,
-      dryRun: outcome === "dry_run",
-      affectedPathsEstimate: risk.affected,
-      exitCode: result?.exitCode,
-      durationMs: result?.durationMs,
-      result: outcome,
-    };
+  private async finish(args: FinishArgs): Promise<RuntimeOutcome> {
+    const { risk, decision, plan, result } = args;
+    const record = buildRecord(args);
 
     if (this.openLogWriter) {
       try {
@@ -1085,6 +1091,44 @@ export class AuditAppendError extends Error {
 // ---------------------------------------------------------------------------
 // Free helpers
 // ---------------------------------------------------------------------------
+
+/** Everything known about a command when its audit record is written. */
+interface FinishArgs {
+  ast: { command: string; params: CommandAst["params"] | Record<string, never>; source: CommandAst["source"]; cwd: string };
+  ctx: RuntimeContext;
+  risk: { level: RiskLevel; findings: RiskFinding[]; affected: number | undefined; assessment?: RiskAssessment };
+  decision: PolicyDecision;
+  plan?: ExecutionPlan;
+  result?: ExecutionResult;
+  executionId?: string | undefined;
+  outcome: ExecutionOutcome;
+}
+
+function buildRecord(args: FinishArgs): OpenLogRecord {
+  const { ast, ctx, risk, decision, plan, result, executionId, outcome } = args;
+  return {
+    timestamp: new Date().toISOString(),
+    sessionId: ctx.sessionId,
+    user: ctx.user,
+    host: ctx.host,
+    os: ctx.os,
+    cwd: ctx.cwd,
+    source: ast.source,
+    command: ast.command,
+    ast: { command: ast.command, params: ast.params as CommandAst["params"] },
+    risk: risk.level,
+    riskFindings: risk.findings,
+    policyDecision: decision.action,
+    policyReason: decision.reason,
+    adapter: plan?.adapter,
+    dryRun: outcome === "dry_run",
+    affectedPathsEstimate: risk.affected,
+    exitCode: result?.exitCode,
+    durationMs: result?.durationMs,
+    ...(executionId ? { executionId } : {}),
+    result: outcome,
+  };
+}
 
 function mergeFindings(
   ...assessments: (RiskAssessment | undefined)[]

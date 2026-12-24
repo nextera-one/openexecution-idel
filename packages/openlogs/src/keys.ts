@@ -7,16 +7,18 @@
  * `0600` so it is not world-readable. Verifiers do not derive trust from this
  * file; OpenLogWriter loads a separate public trust configuration.
  *
- * This is intentionally local-only key management — no HSM, no rotation policy.
- * Those belong to the team/CI story (a managed `KeyRegistry`), which is future
- * work. See CONCERNS.md.
+ * This is intentionally local-only key management with no HSM. The key can be
+ * rotated ({@link OpenLogWriter.rotateKey}); a managed `KeyRegistry` for teams
+ * and CI remains future work. See CONCERNS.md.
  */
 
-import { mkdir, readFile, open, unlink, chmod } from "node:fs/promises";
+import { mkdir, readFile, open, rename, unlink, chmod } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { homedir } from "node:os";
 
 import { generateEd25519Keypair, hexToBytes } from "@nextera.one/openlogs-sdk";
+
+import { retryFileContention } from "./fs-retry.js";
 
 /** Default key location: `~/.idel/keys/openlogs.key.json`. */
 const DEFAULT_REL_PATH = ".idel/keys/openlogs.key.json";
@@ -42,7 +44,7 @@ function bytesToHex(bytes: Uint8Array): string {
   return out;
 }
 
-function resolveKeyPath(input?: string): string {
+export function resolveKeyPath(input?: string): string {
   const home = homedir();
   if (!input) return join(home, DEFAULT_REL_PATH);
   if (input === "~") return home;
@@ -127,4 +129,16 @@ export async function loadOrCreateKeypair(
     privateKey: generated.privateKey,
     publicKey: generated.publicKey,
   };
+}
+
+/** Where the replacement key waits while a rotation is being recorded. */
+export function pendingKeyPath(keyPath?: string): string {
+  return `${resolveKeyPath(keyPath)}.next`;
+}
+
+/** Replace the signing key with the pending one. The retired private key is gone afterwards. */
+export async function promotePendingKey(keyPath?: string): Promise<OpenLogKeypair> {
+  const path = resolveKeyPath(keyPath);
+  await retryFileContention(() => rename(pendingKeyPath(keyPath), path));
+  return loadOrCreateKeypair(keyPath);
 }

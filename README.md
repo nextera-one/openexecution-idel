@@ -538,15 +538,24 @@ A clean scan is not a safety guarantee — it only means none of the listed patt
 
 ## OpenLogs
 
-Every successfully audited command produces one record at `~/.idel/logs/openlogs.jsonl`, written through [`@nextera.one/openlogs-sdk`](https://github.com/nextera-one/openlogs) (**OpenLogs v2**). Audit append failure stops the workflow by default with `AuditAppendError`; an explicit `warn-and-continue` mode reports every missed record. Each persisted record is:
+Every command that executes is recorded twice in `~/.idel/logs/openlogs.jsonl`: a `started` record before it runs, and its outcome afterwards. If the first cannot be written, the command does not run. Commands that never execute (blocked, dry run) get one record. The log is written through [`@nextera.one/openlogs-sdk`](https://github.com/nextera-one/openlogs) (**OpenLogs v2**). Audit append failure stops the workflow by default with `AuditAppendError`; an explicit `warn-and-continue` mode reports every missed record. Each persisted record is:
 
 - **TPS-stamped** — a [TPS Reality String](https://github.com/nextera-one/tps) encodes the event time.
 - **Hash-chained and continuity-checked** — SHA-256-linked to its predecessor, with a separate durable checkpoint binding the expected key, record count, and chain head. Corruption, tail truncation, reset, and missing continuity evidence fail closed.
 - **Ed25519-signed** — signed with a machine-local development key (`~/.idel/keys/openlogs.key.json`, generated on first use, `0600`). Verifier trust comes from a separate public configuration, never from the signing private-key file.
 
+```bash
+idel logs verify                    # check every record, signature, and link
+idel logs anchor /mnt/usb/head.json # save the signed log head somewhere else
+idel logs verify /mnt/usb/head.json # later: prove nothing before it was rolled back or rewritten
+idel logs rotate-key                # replace the signing key; the old one signs the hand-over
+```
+
+Set `IDEL_LOG_ANCHOR=<file>` to refresh that copy after every command. Its folder must already exist, so an unplugged disk is reported instead of silently replaced.
+
 The chain can be verified programmatically via `OpenLogWriter.verify()`, which returns the SDK's structured result (`integrity`, `signatures`, `trust`) plus `continuity` and an explicit assurance label. Local self-pinning can be disabled in favor of pre-provisioned `trustedKeys`.
 
-This is still **local-development evidence, not external anchoring**. Verification returns `externalAnchoring: false`; a principal able to replace the log, public trust file, and continuity checkpoint together can rewrite history. Production accountability requires an independently administered trust root and a remote append-only head anchor or transparency service.
+Without an anchor this is **local-development evidence**. Verification returns `externalAnchoring: false`, and a principal able to replace the log, public trust file, and continuity checkpoint together can rewrite history. Production accountability requires an independently administered trust root and a remote append-only head anchor or transparency service.
 
 **Secret redaction runs _before_ signing** (the signed payload is immutable, so secrets must never enter it), and is two-pronged:
 

@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { Registry } from "@openexecution/registry";
 import { defaultPolicy, loadPolicy } from "@openexecution/policy";
 import { OpenLogWriter } from "@openexecution/openlogs";
-import type { RuntimeContext } from "@openexecution/types";
+import type { OpenLogRecord, RuntimeContext } from "@openexecution/types";
 
 import { Runtime } from "./runtime.js";
 
@@ -637,21 +637,36 @@ describe("OpenLogs append failure is surfaced, not silently swallowed (CONCERNS 
     expect(await writer.read()).toHaveLength(1);
   });
 
-  it("fails the workflow by default when an audit append fails", async () => {
-    const dir = await sandbox();
-    let appendCalls = 0;
-    const failingWriter = {
-      append: async () => {
-        appendCalls++;
-        throw new Error("simulated append failure");
+  /** A writer whose nth append (1-based) and every later one rejects. */
+  function writerFailingFrom(n: number) {
+    const appended: OpenLogRecord[] = [];
+    let calls = 0;
+    const writer = {
+      append: async (record: OpenLogRecord) => {
+        if (++calls >= n) throw new Error("simulated append failure");
+        appended.push(record);
       },
     };
-    const rt = new Runtime({
-      registry,
-      policy: defaultPolicy(),
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      logWriter: failingWriter as any,
-    });
+    return { writer: writer as unknown as OpenLogWriter, appended };
+  }
+
+  it("does not execute a command whose intent cannot be recorded", async () => {
+    const dir = await sandbox();
+    const { writer } = writerFailingFrom(1);
+    const rt = new Runtime({ registry, policy: defaultPolicy(), logWriter: writer });
+
+    for (const name of ["a.txt", "b.txt"]) {
+      await expect(rt.run(`create.file name=${name}`, ctx({ cwd: dir }))).rejects.toThrow(
+        /Command was not executed.*simulated append failure/,
+      );
+    }
+    expect(await readdir(dir)).toEqual([]);
+  });
+
+  it("stops the workflow when the outcome of an executed command cannot be recorded", async () => {
+    const dir = await sandbox();
+    const { writer, appended } = writerFailingFrom(2);
+    const rt = new Runtime({ registry, policy: defaultPolicy(), logWriter: writer });
 
     await expect(rt.run("create.file name=a.txt", ctx({ cwd: dir }))).rejects.toThrow(
       /workflow stopped.*simulated append failure/,
@@ -659,9 +674,9 @@ describe("OpenLogs append failure is surfaced, not silently swallowed (CONCERNS 
     await expect(rt.run("create.file name=b.txt", ctx({ cwd: dir }))).rejects.toThrow(
       /workflow stopped.*simulated append failure/,
     );
-    expect(appendCalls).toBe(1);
-    expect(await readdir(dir)).toContain("a.txt");
-    expect(await readdir(dir)).not.toContain("b.txt");
+    // The trail still shows what was started, even though its outcome was lost.
+    expect(appended.map((r) => [r.command, r.result])).toEqual([["create.file", "started"]]);
+    expect(await readdir(dir)).toEqual(["a.txt"]);
   });
 
   it("warn-and-continue is explicit and warns on every missed record", async () => {
@@ -701,9 +716,50 @@ describe("OpenLogs append failure is surfaced, not silently swallowed (CONCERNS 
       (process.stderr as any).write = original;
     }
 
-    expect(appendCalls).toBe(2);
+    // Each command misses two records: its intent and its outcome.
+    expect(appendCalls).toBe(4);
     const warnings = writes.filter((w) => w.includes("audit trail is incomplete"));
-    expect(warnings).toHaveLength(2);
+    expect(warnings).toHaveLength(4);
     expect(warnings.every((warning) => warning.includes("simulated append failure"))).toBe(true);
+  });
+});
+
+describe("commands are recorded before they run", () => {
+  async function loggedRuntime() {
+    const dir = await sandbox();
+    const writer = new OpenLogWriter({
+      path: join(dir, "audit.jsonl"),
+      keyPath: join(dir, "audit.key.json"),
+    });
+    return { dir, writer, rt: new Runtime({ registry, logWriter: writer }) };
+  }
+
+  it("shows a running command as started, then only its outcome", async () => {
+    const { dir, writer, rt } = await loggedRuntime();
+    await writeFile(join(dir, "wait.mjs"), "setTimeout(() => {}, 1500);\n");
+    const running = rt.run("run.script path=wait.mjs shell=node", ctx({ cwd: dir }));
+
+    let during: OpenLogRecord[] = [];
+    while (during.length === 0) during = await writer.read();
+    expect(during.map((r) => r.result)).toEqual(["started"]);
+
+    const outcome = await running;
+    expect(outcome.record.result).toBe("success");
+    const after = await writer.read();
+    expect(after.map((r) => r.result)).toEqual(["success"]);
+    expect(after[0]?.executionId).toBe(during[0]?.executionId);
+
+    // Both records stay in the signed chain; read() only folds them together.
+    const verified = await writer.verify();
+    expect(verified.ok).toBe(true);
+    expect(verified.records).toBe(2);
+  });
+
+  it("writes a single record for commands that never execute", async () => {
+    const { dir, writer, rt } = await loggedRuntime();
+    await rt.run("create.file name=a.txt", ctx({ cwd: dir, dryRun: true }));
+    await rt.run("no.such.command", ctx({ cwd: dir }));
+    expect((await writer.verify()).records).toBe(2);
+    expect((await writer.read()).map((r) => r.result)).toEqual(["dry_run", "failed"]);
   });
 });

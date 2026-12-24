@@ -6,7 +6,6 @@ import { dirname, join } from "node:path";
 
 import { splitBatch } from "@openexecution/parser";
 import { Runtime } from "@openexecution/runtime";
-import { OpenLogWriter } from "@openexecution/openlogs";
 import { loadPolicy, defaultPolicy } from "@openexecution/policy";
 import { ServiceError, startServer, type TerminalService } from "@openexecution/server";
 import {
@@ -34,6 +33,7 @@ import {
   verifyOfficialLayer,
 } from "./registry-verify.js";
 import { parseLearnCommand } from "./learn-command.js";
+import { openCliLog, runLogsCommand } from "./logs-command.js";
 import { runFunction, verifyExecution } from "./function-command.js";
 import { HELP_TEXT, VERSION } from "./help.js";
 import { runPackageCommand } from "./package-command.js";
@@ -149,6 +149,10 @@ export async function main(argv: string[]): Promise<number> {
     return 2;
   }
 
+  if (inv.mode === "logs") {
+    return runLogsCommand(inv.arguments, { json: inv.flags.json, ctx: makeContext(inv.flags) });
+  }
+
   let policy: PolicyConfig;
   try {
     policy = await resolvePolicy(inv.flags);
@@ -169,7 +173,7 @@ export async function main(argv: string[]): Promise<number> {
     policy,
     officialDir,
     customDir: registryDirs.custom,
-    logWriter: new OpenLogWriter({}),
+    logWriter: openCliLog(),
     // Interactive approval only when not in CI and the user passed --yes is NOT
     // a blanket bypass: --yes still cannot clear CRITICAL (the policy floor
     // handles that). Here --yes simply auto-approves approval_required prompts.

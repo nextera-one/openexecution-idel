@@ -13,6 +13,9 @@ USAGE
   idel learn <cli> [--write]           teach IDEL an installed CLI (drafts IDEL commands from its --help)
   learn <cli>                          same command inside \`idel terminal\`
   idel promote <cli> [--yes]           promote learned drafts to the signed official layer (re-verify + sign)
+  idel logs verify [anchor-file]       verify the whole signed audit log
+  idel logs anchor [file]              save the signed log head, to keep on another machine
+  idel logs rotate-key                 replace the audit-log signing key
   idel registry verify                 verify official commands against independently pinned keys
   idel run.function <req.run.idel>     execute a signed IDEL function request (nonce, digest, capabilities)
   idel verify.execution <receipt>      verify a rendered execution receipt
@@ -122,7 +125,9 @@ SERVE FLAGS (idel serve)
 
 SAFETY
   Every command is risk-classified (LOW/MEDIUM/HIGH/CRITICAL) and policy-checked
-  before execution, then recorded to ~/.idel/logs/openlogs.jsonl. CRITICAL
+  before execution. It is recorded to ~/.idel/logs/openlogs.jsonl before it
+  runs, and its outcome afterwards. Set IDEL_LOG_ANCHOR=<file on another disk>
+  to keep a signed copy of the log head there after every command. CRITICAL
   targets (root/home delete, device writes, recursive 777 on broad trees) are
   blocked by default and cannot be cleared with --yes alone.
 `;

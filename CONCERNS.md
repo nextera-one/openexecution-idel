@@ -31,11 +31,16 @@ prints a warning for **every** missed record; it never becomes silent after the
 first failure. Fail-closed runtimes latch the first error, so later `run()`
 calls stop before execution even if a caller catches the original exception.
 
-The outcome record is written after execution, so an append failure does not
-roll back an OS side effect. `AuditAppendError` therefore carries the intended
-record and warns callers not to retry the command blindly. A stronger future
-transaction protocol would need an auditable pre-execution intent plus durable
-completion/recovery semantics.
+Every command that will really execute first appends a signed `started` record.
+If that append fails, the command is refused before it touches anything. Its
+outcome is a second record sharing the same `executionId`. A `started` record
+with no outcome is therefore visible evidence of a command that is still running
+or was interrupted; `list.logs`, `list.history`, and the web audit panel show it.
+
+The outcome record is still written after execution, so losing that one does not
+roll back an OS side effect. `AuditAppendError` carries the intended record and
+warns callers not to retry the command blindly. There is no automatic recovery:
+a person decides what to do about an interrupted command.
 
 ## 3. Legacy (pre-signing) log records are ignored, not migrated
 
@@ -68,20 +73,34 @@ no longer derives trust from that private-key file. Public verifier trust is
 separate, and a durable `0600` continuity checkpoint binds the expected `kid`,
 public key, record count, and chain head. Writes use the append lock, fsync, and
 atomic state replacement; truncation, reset, missing state/trust, malformed
-tails, and key replacement fail closed. There is still:
+tails, and key replacement fail closed.
 
-- **no rotation** (one key forever),
+The checkpoint is itself signed and binds a SHA-256 of the exact verified log
+bytes and of the trust configuration. Appends compare that digest instead of
+re-verifying every signature, so the cost of a command no longer grows with the
+history; any mismatch falls back to full verification, and `verify()` always
+checks everything.
+
+`idel logs rotate-key` replaces the signing key. The outgoing key signs a record
+naming its successor, so the chain stays continuous and later records from the
+old key are rejected. `idel logs anchor <file>` exports the signed head, and
+`IDEL_LOG_ANCHOR=<file>` refreshes a copy after every command; a rollback of all
+local files is detected against that copy. There is still:
+
+- **no revocation of history signed by a stolen key** (rotation only stops
+  future use; an anchor is what bounds the damage),
 - **only local trust pinning by default** (production callers can supply
   `trustedKeys` and disable local self-pinning, but there is no managed team/CI
   trust registry or out-of-band key distribution),
-- **no external/remote chain-head anchor**, and
+- **no transparency service** (an anchor is only as independent as the place it
+  is stored), and
 - **no protection** beyond file permissions (no OS keychain / HSM).
 
-Results explicitly report `signing: "local-development"` and
-`externalAnchoring: false`. A principal able to replace the log, trust file,
-and checkpoint together can still forge history. Production evidence still
-needs independently administered verifier keys, key rotation/revocation, and a
-remote append-only head anchor or transparency service.
+Results explicitly report `signing: "local-development"`, and
+`externalAnchoring: true` only when an anchor was compared and matched. Without
+one, a principal able to replace the log, trust file, and checkpoint together can
+still forge history. Production evidence still needs independently administered
+verifier keys and a remote append-only head anchor or transparency service.
 
 ## 6. TPS records use a placeholder location (`L:-`)
 

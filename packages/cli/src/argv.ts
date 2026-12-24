@@ -19,6 +19,7 @@ export interface CliInvocation {
     | "learn"
     | "promote"
     | "registry"
+    | "logs"
     | "function"
     | "terminal"
     | "connect"
@@ -288,6 +289,16 @@ export function parseArgv(argv: string[]): CliInvocation {
     // `idel registry <subcommand>` — registry-layer maintenance (e.g. verify).
     return {
       mode: "registry",
+      command: rest.slice(1).join(" ").trim(),
+      arguments: rest.slice(1),
+      native: false,
+      flags,
+    };
+  }
+  if (first === "logs") {
+    // `idel logs <subcommand>` — audit-log maintenance (verify, anchor, rotate-key).
+    return {
+      mode: "logs",
       command: rest.slice(1).join(" ").trim(),
       arguments: rest.slice(1),
       native: false,

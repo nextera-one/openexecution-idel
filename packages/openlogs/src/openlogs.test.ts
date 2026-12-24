@@ -1,13 +1,18 @@
 import { describe, it, expect, afterEach } from "vitest";
 import {
   copyFileSync,
+  cpSync,
+  existsSync,
+  mkdirSync,
   mkdtempSync,
   readFileSync,
   rmSync,
   statSync,
+  renameSync,
   unlinkSync,
   writeFileSync,
 } from "node:fs";
+import { createHash } from "node:crypto";
 import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -15,6 +20,7 @@ import type { OpenLogRecord, ParamValue } from "@openexecution/types";
 
 import { redact, redactString, REDACTED } from "./redact.js";
 import { loadOrCreateKeypair } from "./keys.js";
+import { isTransientFileContention, retryFileContention } from "./fs-retry.js";
 import { OpenLogWriter } from "./writer.js";
 
 // ---------------------------------------------------------------------------
@@ -777,5 +783,255 @@ describe("OpenLogWriter trust and durable continuity", () => {
       readFileSync(`${path}.continuity.json`, "utf8"),
     ) as { recordCount: number };
     expect(state.recordCount).toBe(12);
+  });
+});
+
+describe("incremental verification", () => {
+  /** Rewrite one record in place, keeping the file length unchanged. */
+  function alterRecord(path: string, from: string, to: string): void {
+    expect(to).toHaveLength(from.length);
+    const raw = readFileSync(path, "utf8");
+    expect(raw).toContain(from);
+    writeFileSync(path, raw.replace(from, to));
+  }
+
+  async function seeded(count = 3) {
+    const paths = freshPaths();
+    const writer = new OpenLogWriter(paths);
+    for (let i = 0; i < count; i++) await writer.append(makeRecord({ i }, `cmd-${i}`));
+    return { ...paths, statePath: `${paths.path}.continuity.json` };
+  }
+
+  it("still refuses to run or append after an old record is altered", async () => {
+    const { path, keyPath } = await seeded();
+    alterRecord(path, "cmd-0", "cmd-X");
+    const writer = new OpenLogWriter({ path, keyPath });
+    await expect(writer.assertReady()).rejects.toThrow(/failed verification/);
+    await expect(writer.append(makeRecord({}, "next"))).rejects.toThrow(/failed verification/);
+    expect((await writer.verify()).ok).toBe(false);
+  });
+
+  it("does not accept a checkpoint edited to match an altered log", async () => {
+    const { path, keyPath, statePath } = await seeded();
+    alterRecord(path, "cmd-0", "cmd-X");
+    const state = JSON.parse(readFileSync(statePath, "utf8"));
+    state.logSha256 = createHash("sha256").update(readFileSync(path)).digest("hex");
+    writeFileSync(statePath, JSON.stringify(state));
+
+    const writer = new OpenLogWriter({ path, keyPath });
+    await expect(writer.assertReady()).rejects.toThrow(/failed verification/);
+    await expect(writer.append(makeRecord({}, "next"))).rejects.toThrow(/failed verification/);
+  });
+
+  it("reports a checkpoint whose signature was tampered with", async () => {
+    const { path, keyPath, statePath } = await seeded();
+    const state = JSON.parse(readFileSync(statePath, "utf8"));
+    writeFileSync(statePath, JSON.stringify({ ...state, signature: "0".repeat(128) }));
+    const result = await new OpenLogWriter({ path, keyPath }).verify();
+    expect(result.continuity).toMatchObject({ ok: false, error: expect.stringMatching(/signature is invalid/) });
+  });
+
+  it("upgrades a checkpoint written by an older version", async () => {
+    const { path, keyPath, statePath } = await seeded();
+    const { logBytes: _b, logSha256: _s, trustSha256: _t, signedAt: _a, signature: _g, ...old } =
+      JSON.parse(readFileSync(statePath, "utf8"));
+    writeFileSync(statePath, JSON.stringify(old));
+
+    const writer = new OpenLogWriter({ path, keyPath });
+    await writer.assertReady();
+    await writer.append(makeRecord({}, "next"));
+    expect(JSON.parse(readFileSync(statePath, "utf8"))).toMatchObject({
+      recordCount: 4,
+      logBytes: statSync(path).size,
+      signature: expect.stringMatching(/^[0-9a-f]{128}$/),
+    });
+    expect((await writer.verify()).ok).toBe(true);
+  });
+
+  it("re-verifies everything when the trusted keys change", async () => {
+    const { path, keyPath } = await seeded();
+    const trustPath = `${keyPath}.trust.json`;
+    const trust = JSON.parse(readFileSync(trustPath, "utf8"));
+    trust.trustedKeys[0].revokedAt = "2020-01-01T00:00:00.000Z";
+    writeFileSync(trustPath, JSON.stringify(trust));
+    await expect(new OpenLogWriter({ path, keyPath }).assertReady()).rejects.toThrow(
+      /failed verification/,
+    );
+  });
+
+  it("keeps lines intact when the final newline was lost", async () => {
+    const { path, keyPath } = await seeded();
+    writeFileSync(path, readFileSync(path, "utf8").trimEnd());
+    const writer = new OpenLogWriter({ path, keyPath });
+    await writer.append(makeRecord({}, "next"));
+    const result = await writer.verify();
+    expect(result).toMatchObject({ ok: true, records: 4 });
+  });
+});
+
+describe("isUnused", () => {
+  it("is true only while no evidence of any kind exists", async () => {
+    const { path, keyPath } = freshPaths();
+    const writer = new OpenLogWriter({ path, keyPath });
+    expect(await writer.isUnused()).toBe(true);
+    await writer.append(makeRecord({}, "one"));
+    rmSync(path);
+    rmSync(`${path}.continuity.json`);
+    expect(await writer.isUnused()).toBe(false);
+    expect((await writer.verify()).ok).toBe(false);
+  });
+});
+
+describe("key rotation", () => {
+  const rotation = () => makeRecord({ reason: "scheduled" }, "rotate.log-key");
+
+  it("hands the chain over to a new key and rejects the old one", async () => {
+    const { path, keyPath } = freshPaths();
+    const writer = new OpenLogWriter({ path, keyPath });
+    await writer.append(makeRecord({ i: 1 }, "one"));
+    const oldKey = readFileSync(keyPath, "utf8");
+
+    const { previousKid, kid } = await writer.rotateKey(rotation());
+    expect(kid).not.toBe(previousKid);
+    expect(JSON.parse(readFileSync(keyPath, "utf8")).kid).toBe(kid);
+    expect(existsSync(`${keyPath}.next`)).toBe(false);
+
+    await writer.append(makeRecord({ i: 2 }, "two"));
+    expect(await new OpenLogWriter({ path, keyPath }).verify()).toMatchObject({ ok: true, records: 3 });
+
+    writeFileSync(keyPath, oldKey);
+    await expect(
+      new OpenLogWriter({ path, keyPath }).append(makeRecord({ i: 3 }, "three")),
+    ).rejects.toThrow(/key replacement detected/);
+  });
+
+  it("finishes a rotation interrupted before the key file was replaced", async () => {
+    const { path, keyPath } = freshPaths();
+    const writer = new OpenLogWriter({ path, keyPath });
+    await writer.append(makeRecord({ i: 1 }, "one"));
+    const oldKey = readFileSync(keyPath, "utf8");
+    const { kid } = await writer.rotateKey(rotation());
+    // Recreate the crash window: rotation recorded, key swap not done.
+    renameSync(keyPath, `${keyPath}.next`);
+    writeFileSync(keyPath, oldKey);
+
+    await new OpenLogWriter({ path, keyPath }).append(makeRecord({ i: 2 }, "two"));
+    expect(JSON.parse(readFileSync(keyPath, "utf8")).kid).toBe(kid);
+    expect((await writer.verify()).ok).toBe(true);
+  });
+
+  it("rejects a key change that the previous key did not sign", async () => {
+    const { path, keyPath } = freshPaths();
+    await new OpenLogWriter({ path, keyPath }).append(makeRecord({ i: 1 }, "one"));
+    // Trust a second key by hand and start signing with it, without a rotation.
+    const other = join(freshDir(), "other.key.json");
+    const intruder = await loadOrCreateKeypair(other);
+    const trustPath = `${keyPath}.trust.json`;
+    const trust = JSON.parse(readFileSync(trustPath, "utf8"));
+    trust.trustedKeys.push({ kid: intruder.kid, publicKeyHex: intruder.publicKeyHex, actorPrefixes: ["user:"] });
+    writeFileSync(trustPath, JSON.stringify(trust));
+    copyFileSync(other, keyPath);
+    await expect(
+      new OpenLogWriter({ path, keyPath }).append(makeRecord({ i: 2 }, "two")),
+    ).rejects.toThrow(/key replacement detected/);
+  });
+
+  it("does nothing before there is a log to hand over", async () => {
+    const { path, keyPath } = freshPaths();
+    await expect(new OpenLogWriter({ path, keyPath }).rotateKey(rotation())).rejects.toThrow(/no records yet/);
+    expect(existsSync(keyPath)).toBe(false);
+  });
+});
+
+describe("external anchor", () => {
+  /** Local evidence and an anchor kept in a separate folder. */
+  function anchored() {
+    const dir = freshDir();
+    const local = join(dir, "local");
+    const outside = join(dir, "outside");
+    mkdirSync(local);
+    mkdirSync(outside);
+    const options = {
+      path: join(local, "openlogs.jsonl"),
+      keyPath: join(local, "openlogs.key.json"),
+      anchorPath: join(outside, "head.json"),
+    };
+    return { dir, local, outside, options };
+  }
+
+  it("catches a rollback of every local file at once", async () => {
+    const { dir, local, options } = anchored();
+    const writer = new OpenLogWriter(options);
+    await writer.append(makeRecord({ i: 1 }, "one"));
+    const backup = join(dir, "backup");
+    cpSync(local, backup, { recursive: true });
+    await writer.append(makeRecord({ i: 2 }, "two"));
+    expect(await writer.verify()).toMatchObject({ ok: true, assurance: { externalAnchoring: true } });
+
+    rmSync(local, { recursive: true });
+    cpSync(backup, local, { recursive: true });
+
+    // Local evidence alone is self-consistent; only the anchor gives it away.
+    expect((await new OpenLogWriter({ ...options, anchorPath: undefined }).verify()).ok).toBe(true);
+    const rolledBack = new OpenLogWriter(options);
+    expect(await rolledBack.verify()).toMatchObject({ ok: false, anchor: { ok: false, error: expect.stringMatching(/rollback/) } });
+    // Appending must not overwrite the only proof.
+    await expect(rolledBack.append(makeRecord({ i: 3 }, "three"))).rejects.toThrow(/rollback detected/);
+  });
+
+  it("verifies against an exported head, before and after more history and a rotation", async () => {
+    const { path, keyPath } = freshPaths();
+    const writer = new OpenLogWriter({ path, keyPath });
+    await writer.append(makeRecord({ i: 1 }, "one"));
+    const anchor = JSON.parse(JSON.stringify(await writer.exportAnchor()));
+    await writer.rotateKey(makeRecord({}, "rotate.log-key"));
+    await writer.append(makeRecord({ i: 2 }, "two"));
+    expect(await writer.verify({ anchor })).toMatchObject({ ok: true, anchor: { ok: true, records: 1 } });
+    expect(await writer.verify({ anchor: { ...anchor, chainHead: "0".repeat(64) } })).toMatchObject({
+      ok: false,
+      anchor: { error: expect.stringMatching(/signature is invalid/) },
+    });
+    expect((await writer.verify({ anchor: "nonsense" })).ok).toBe(false);
+  });
+
+  it("warns, without creating the folder, when the anchor location is unavailable", async () => {
+    const { outside, options } = anchored();
+    rmSync(outside, { recursive: true });
+    const warnings: string[] = [];
+    const writer = new OpenLogWriter({ ...options, onAnchorFailure: (m) => warnings.push(m) });
+    await writer.append(makeRecord({ i: 1 }, "one"));
+    expect(warnings).toEqual([expect.stringMatching(/could not update the external log anchor/)]);
+    expect(existsSync(outside)).toBe(false);
+
+    // Once it is back, the anchor catches up.
+    mkdirSync(outside);
+    await writer.append(makeRecord({ i: 2 }, "two"));
+    expect(await writer.verify()).toMatchObject({ ok: true, anchor: { ok: true, records: 2 } });
+  });
+});
+
+describe("Windows file contention", () => {
+  const eperm = Object.assign(new Error("EPERM"), { code: "EPERM" });
+
+  it("treats EPERM/EACCES/EBUSY as contention on Windows only", () => {
+    for (const code of ["EPERM", "EACCES", "EBUSY"]) {
+      expect(isTransientFileContention({ code }, "win32")).toBe(true);
+      expect(isTransientFileContention({ code }, "linux")).toBe(false);
+    }
+    expect(isTransientFileContention({ code: "ENOENT" }, "win32")).toBe(false);
+  });
+
+  it("retries until the file is free, and gives up at the deadline", async () => {
+    let attempts = 0;
+    const freed = async () => {
+      if (++attempts < 3) throw eperm;
+      return "ok";
+    };
+    await expect(retryFileContention(freed, { platform: "win32" })).resolves.toBe("ok");
+    expect(attempts).toBe(3);
+
+    const stuck = () => Promise.reject(eperm);
+    await expect(retryFileContention(stuck, { platform: "win32", waitMs: 40 })).rejects.toBe(eperm);
+    await expect(retryFileContention(stuck, { platform: "linux" })).rejects.toBe(eperm);
   });
 });

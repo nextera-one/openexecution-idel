@@ -5,15 +5,18 @@
  * wrapped in a TPS-stamped entry, SHA-256-linked to the previous record, and
  * Ed25519-signed with the machine's OpenLogs key. The file is JSONL, one signed
  * record per line. An independently loaded public trust configuration and a
- * durable local checkpoint bind the expected kid, record count, and chain
- * head, allowing verification to reject corruption and local rollback.
+ * durable signed checkpoint bind the expected kid, record count, chain head,
+ * and a digest of the verified bytes, allowing verification to reject
+ * corruption and local rollback without re-checking every signature per command
+ * (see continuity.ts). {@link OpenLogWriter.verify} always checks everything.
  *
  * This replaces the earlier plain-JSONL writer. The public API (`append`,
  * `read`, `path`) is unchanged so the runtime and CLI are unaffected; what
  * changed is that records are now locally verifiable, not merely append-only.
- * This remains explicitly local-development assurance: there is no external
- * head anchor, HSM, transparency log, or protection from a principal that can
- * replace every local evidence file together.
+ * This remains explicitly local-development assurance: there is no HSM or
+ * transparency log, and a principal that can replace every local evidence file
+ * together is only detectable when `anchorPath` keeps a copy of the head
+ * somewhere that principal cannot write.
  *
  * Redaction runs *before* the entry is built and signed, so secrets never enter
  * the signed payload. Because the payload is immutable once signed, getting the
@@ -30,9 +33,10 @@ import {
 } from "node:fs/promises";
 import { dirname, join, isAbsolute } from "node:path";
 import { homedir, hostname } from "node:os";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes, type Hash } from "node:crypto";
 
 import {
+  computeV2RecordHash,
   createV2Record,
   signV2Record,
   verifyV2Chain,
@@ -44,8 +48,30 @@ import { TPS } from "@nextera.one/tps-standard";
 
 import type { OpenLogRecord } from "@openexecution/types";
 
+import {
+  KEY_ROTATION_EVENT,
+  checkAnchor,
+  checkContinuity,
+  isContinuityState,
+  isSignedLogHead,
+  isTrusted,
+  signLogHead,
+  trustDigest,
+  verifyLogHeadSignature,
+  type OpenLogAnchorCheck,
+  type OpenLogContinuityCheck,
+  type OpenLogContinuityState,
+  type SignedLogHead,
+} from "./continuity.js";
+import { isTransientFileContention, retryFileContention } from "./fs-retry.js";
 import { redact } from "./redact.js";
-import { loadOrCreateKeypair, type OpenLogKeypair } from "./keys.js";
+import {
+  loadOrCreateKeypair,
+  pendingKeyPath,
+  promotePendingKey,
+  resolveKeyPath,
+  type OpenLogKeypair,
+} from "./keys.js";
 
 /** Default log location: `~/.idel/logs/openlogs.jsonl`. */
 const DEFAULT_REL_PATH = ".idel/logs/openlogs.jsonl";
@@ -82,6 +108,15 @@ export interface OpenLogWriterOptions {
   /** Durable rollback checkpoint. Defaults to `${path}.continuity.json`. */
   continuityPath?: string;
   /**
+   * Keep a copy of the signed log head here after every append. Point it at
+   * storage outside this machine's control (another disk, a synced folder) to
+   * detect a rollback of all local evidence at once. Its folder must already
+   * exist: creating it would silently replace an unmounted drive.
+   */
+  anchorPath?: string;
+  /** Called when the anchor copy cannot be written. Defaults to a stderr warning. */
+  onAnchorFailure?: (message: string) => void;
+  /**
    * Explicitly adopt an already populated, valid local-development chain when
    * no continuity checkpoint exists. Disabled by default because automatic
    * adoption would make deletion/reset indistinguishable from migration.
@@ -93,28 +128,13 @@ export interface OpenLogWriterOptions {
   lockStaleMs?: number;
 }
 
-export interface OpenLogContinuityState {
-  version: 1;
-  assurance: "local-development-not-externally-anchored";
-  expectedKid: string;
-  expectedPublicKeyHex: string;
-  recordCount: number;
-  chainHead: string;
-}
-
-export interface OpenLogContinuityCheck {
-  ok: boolean;
-  established: boolean;
-  expectedRecords?: number;
-  expectedHead?: string;
-  error?: string;
-}
-
 export interface OpenLogVerifyResult extends VerifyResult {
   continuity: OpenLogContinuityCheck;
+  /** Present when an external copy of the head was available to compare with. */
+  anchor?: OpenLogAnchorCheck;
   assurance: {
     signing: "local-development";
-    externalAnchoring: false;
+    externalAnchoring: boolean;
     trustSource: "explicit-verifier-configuration" | "local-development-trust-file";
   };
 }
@@ -129,6 +149,23 @@ interface ParsedLog {
   records: OpenLogsV2Record[];
   error?: string;
   index?: number;
+}
+
+/** The verified end of the log, ready to be extended. */
+interface VerifiedHead {
+  recordCount: number;
+  chainHead: string | null;
+  bytes: number;
+  /** Running SHA-256 over the verified bytes. */
+  digest: Hash;
+  endsWithNewline: boolean;
+  hashAt: (index: number) => string | undefined;
+}
+
+interface AppendState {
+  head: VerifiedHead;
+  keypair: OpenLogKeypair;
+  trustedKeys: OpenLogsTrustedKey[];
 }
 
 function resolveLogPath(input?: string): string {
@@ -215,6 +252,8 @@ export class OpenLogWriter {
   private readonly keyPath?: string;
   private readonly trustPath: string;
   private readonly continuityPath: string;
+  private readonly anchorPath?: string;
+  private readonly onAnchorFailure: (message: string) => void;
   private readonly configuredTrustedKeys?: readonly OpenLogsTrustedKey[];
   private readonly allowLocalDevelopmentTrustBootstrap: boolean;
   private readonly allowUnanchoredLegacyAdoption: boolean;
@@ -238,6 +277,9 @@ export class OpenLogWriter {
     this.continuityPath = options.continuityPath
       ? resolveHomePath(options.continuityPath)
       : `${this.path}.continuity.json`;
+    this.anchorPath = options.anchorPath ? resolveHomePath(options.anchorPath) : undefined;
+    this.onAnchorFailure =
+      options.onAnchorFailure ?? ((message) => void process.stderr.write(`openlogs: ${message}\n`));
     this.configuredTrustedKeys = options.trustedKeys
       ? options.trustedKeys.map((key) => ({ ...key }))
       : undefined;
@@ -264,8 +306,28 @@ export class OpenLogWriter {
    * other. Blocks are evidence, not errors.
    */
   async append(record: OpenLogRecord): Promise<void> {
-    const queued = this.appendQueue.then(() => this.appendLocked(record));
-    this.appendQueue = queued.catch(() => undefined);
+    return this.enqueue(async () => {
+      await this.ensureDir();
+      await this.withAppendLock(async () => {
+        const state = await this.loadAppendState();
+        // Redact BEFORE the data enters the signed (immutable) payload.
+        const safe = redact(record);
+        await this.commit(state, {
+          actor: actorOf(safe),
+          tps: tpsOf(safe),
+          event: eventOf(safe),
+          data: toEnvelopeData(safe),
+        });
+      });
+    });
+  }
+
+  private enqueue<T>(task: () => Promise<T>): Promise<T> {
+    const queued = this.appendQueue.then(task);
+    this.appendQueue = queued.then(
+      () => undefined,
+      () => undefined,
+    );
     return queued;
   }
 
@@ -273,10 +335,12 @@ export class OpenLogWriter {
   async assertReady(): Promise<void> {
     await this.ensureDir();
     await this.withAppendLock(async () => {
-      const parsed = await this.readStrict();
-      if (parsed.error) throw new Error(`OpenLogs log is malformed at line ${parsed.index}: ${parsed.error}`);
+      const raw = await this.readRaw();
       const continuity = await this.readContinuity();
       const stored = this.configuredTrustedKeys ?? await this.readTrustFile();
+      if (stored && continuity && this.alreadyVerified(raw, continuity, validateTrustedKeys(stored))) return;
+      const parsed = parseStrict(raw);
+      if (parsed.error) throw new Error(`OpenLogs log is malformed at line ${parsed.index}: ${parsed.error}`);
       if (!stored) {
         if (continuity || (parsed.records.length > 0 && !this.allowUnanchoredLegacyAdoption)) {
           throw new Error("OpenLogs trust configuration is missing for existing history. Restore its trust files from backup, or explicitly archive the old history before starting a new audit log.");
@@ -298,83 +362,299 @@ export class OpenLogWriter {
     });
   }
 
-  private async appendLocked(record: OpenLogRecord): Promise<void> {
-    await this.ensureDir();
-    await this.withAppendLock(async () => {
-      const parsed = await this.readStrict();
-      if (parsed.error) {
-        throw new Error(`OpenLogs log is malformed at line ${parsed.index}: ${parsed.error}`);
+  /**
+   * The verified log head when `raw` is byte-for-byte what a trusted, signed
+   * checkpoint already vouches for. `undefined` means "verify it in full".
+   */
+  private alreadyVerified(
+    raw: Buffer,
+    state: OpenLogContinuityState,
+    trustedKeys: readonly OpenLogsTrustedKey[],
+  ): VerifiedHead | undefined {
+    if (!isSignedLogHead(state) || raw.length !== state.logBytes) return undefined;
+    if (!isTrusted(state.expectedKid, state.expectedPublicKeyHex, trustedKeys)) return undefined;
+    if (state.trustSha256 !== trustDigest(trustedKeys)) return undefined;
+    const digest = createHash("sha256").update(raw);
+    if (digest.copy().digest("hex") !== state.logSha256.toLowerCase()) return undefined;
+    if (!verifyLogHeadSignature(state)) return undefined;
+    return {
+      recordCount: state.recordCount,
+      chainHead: state.chainHead,
+      bytes: raw.length,
+      digest,
+      endsWithNewline: raw.at(-1) === NEWLINE,
+      hashAt: (index) =>
+        index === state.recordCount - 1 ? state.chainHead : parseStrict(raw).records[index]?.hash,
+    };
+  }
+
+  /** Verify the existing log (cheaply when unchanged) and load what an append needs. */
+  private async loadAppendState(): Promise<AppendState> {
+    const raw = await this.readRaw();
+    const continuity = await this.readContinuity();
+
+    if (continuity) {
+      const stored = this.configuredTrustedKeys ?? (await this.readTrustFile());
+      if (stored) {
+        const trustedKeys = validateTrustedKeys(stored);
+        const head = this.alreadyVerified(raw, continuity, trustedKeys);
+        if (head) {
+          const keypair = await this.loadSigningKey(continuity.expectedKid);
+          this.assertSignerTrusted(keypair, trustedKeys);
+          assertActiveKey(keypair, continuity.expectedKid);
+          return { head, keypair, trustedKeys };
+        }
       }
-      const keypair = await loadOrCreateKeypair(this.keyPath);
-      const continuity = await this.readContinuity();
-      const localTrustExisted =
-        !this.configuredTrustedKeys && (await pathExists(this.trustPath));
-      if (
-        localTrustExisted &&
-        !continuity &&
-        parsed.records.length === 0 &&
-        !this.allowUnanchoredLegacyAdoption
-      ) {
-        throw new Error(
-          "OpenLogs log and continuity evidence disappeared while verifier trust remained; refusing automatic reset",
-        );
-      }
-      const trustedKeys = await this.loadTrustForAppend(
-        keypair,
-        parsed.records.length,
-        continuity !== undefined,
+    }
+
+    const parsed = parseStrict(raw);
+    if (parsed.error) {
+      throw new Error(`OpenLogs log is malformed at line ${parsed.index}: ${parsed.error}`);
+    }
+    const { records } = parsed;
+    let keypair = await loadOrCreateKeypair(this.keyPath);
+    const localTrustExisted =
+      !this.configuredTrustedKeys && (await pathExists(this.trustPath));
+    if (
+      localTrustExisted &&
+      !continuity &&
+      records.length === 0 &&
+      !this.allowUnanchoredLegacyAdoption
+    ) {
+      throw new Error(
+        "OpenLogs log and continuity evidence disappeared while verifier trust remained; refusing automatic reset",
       );
-      this.assertContinuity(parsed.records, continuity, keypair, trustedKeys);
-
-      const existingVerification = await this.verifyRecords(parsed.records, trustedKeys);
-      if (!cryptographicChecksOk(existingVerification) && parsed.records.length > 0) {
+    }
+    const trustedKeys = await this.loadTrustForAppend(
+      keypair,
+      records.length,
+      continuity !== undefined,
+    );
+    if (!continuity) {
+      if (records.length > 0 && !this.allowUnanchoredLegacyAdoption) {
         throw new Error(
-          `OpenLogs existing chain failed verification: ${existingVerification.error ?? "unknown verification failure"}`,
+          "OpenLogs continuity checkpoint disappeared for an existing chain; refusing automatic reset",
         );
       }
-      const prevHash = parsed.records.at(-1)?.hash ?? null;
+    } else {
+      const check = checkContinuity(records, continuity, trustedKeys);
+      if (!check.ok) throw new Error(check.error ?? "OpenLogs continuity check failed");
+      const activeKid = check.activeKid ?? continuity.expectedKid;
+      keypair = await this.loadSigningKey(activeKid);
+      this.assertSignerTrusted(keypair, trustedKeys);
+      assertActiveKey(keypair, activeKid);
+    }
 
-      // Redact BEFORE the data enters the signed (immutable) payload.
-      const safe = redact(record);
-
-      const unsigned = createV2Record(
-        {
-          actor: actorOf(safe),
-          tps: tpsOf(safe),
-          event: eventOf(safe),
-          data: toEnvelopeData(safe),
-        },
-        prevHash,
-      );
-      const signed = await signV2Record(unsigned, {
-        privateKey: keypair.privateKey,
-        publicKey: keypair.publicKey,
-        kid: keypair.kid,
-      });
-      const candidate = [...parsed.records, signed];
-      const candidateVerification = await this.verifyRecords(candidate, trustedKeys);
-      if (!cryptographicChecksOk(candidateVerification)) {
+    if (records.length > 0) {
+      const verification = await this.verifyRecords(records, trustedKeys);
+      if (!cryptographicChecksOk(verification)) {
         throw new Error(
-          `OpenLogs refused an unverifiable append: ${candidateVerification.error ?? "unknown verification failure"}`,
+          `OpenLogs existing chain failed verification: ${verification.error ?? "unknown verification failure"}`,
         );
       }
+    }
+    return {
+      head: {
+        recordCount: records.length,
+        chainHead: records.at(-1)?.hash ?? null,
+        bytes: raw.length,
+        digest: createHash("sha256").update(raw),
+        endsWithNewline: raw.length === 0 || raw.at(-1) === NEWLINE,
+        hashAt: (index) => records[index]?.hash,
+      },
+      keypair,
+      trustedKeys,
+    };
+  }
 
-      const log = await open(this.path, "a", 0o600);
-      try {
-        await log.writeFile(JSON.stringify(signed) + "\n", "utf8");
-        await log.sync();
-      } finally {
-        await log.close();
-      }
-      await this.writeContinuity({
+  /** Sign one entry onto the verified head, persist it, then move the checkpoint and anchor. */
+  private async commit(
+    { head, keypair, trustedKeys }: AppendState,
+    entry: { actor: string; tps: string; event: string; data: Record<string, unknown> },
+    nextKeypair: OpenLogKeypair = keypair,
+  ): Promise<void> {
+    await this.assertAnchorAgrees(head, trustedKeys);
+
+    const signed = await signV2Record(createV2Record(entry, head.chainHead), {
+      privateKey: keypair.privateKey,
+      publicKey: keypair.publicKey,
+      kid: keypair.kid,
+    });
+    await this.assertVerifiableAppend(signed, head.chainHead, trustedKeys);
+
+    const line = Buffer.from(`${head.endsWithNewline ? "" : "\n"}${JSON.stringify(signed)}\n`, "utf8");
+    const log = await retryFileContention(() => open(this.path, "a", 0o600));
+    try {
+      await log.writeFile(line);
+      await log.sync();
+    } finally {
+      await log.close();
+    }
+
+    const next = this.signHead(
+      {
+        recordCount: head.recordCount + 1,
+        chainHead: signed.hash,
+        logBytes: head.bytes + line.length,
+        logSha256: head.digest.copy().update(line).digest("hex"),
+      },
+      nextKeypair,
+      trustedKeys,
+    );
+    await this.writeJsonAtomic(this.continuityPath, next);
+    await this.writeAnchor(next);
+  }
+
+  private signHead(
+    head: Pick<SignedLogHead, "recordCount" | "chainHead" | "logBytes" | "logSha256">,
+    keypair: OpenLogKeypair,
+    trustedKeys: readonly OpenLogsTrustedKey[],
+  ): SignedLogHead {
+    return signLogHead(
+      {
         version: 1,
         assurance: "local-development-not-externally-anchored",
         expectedKid: keypair.kid,
         expectedPublicKeyHex: keypair.publicKeyHex,
-        recordCount: candidate.length,
-        chainHead: signed.hash,
+        ...head,
+        trustSha256: trustDigest(trustedKeys),
+        signedAt: new Date().toISOString(),
+      },
+      keypair,
+    );
+  }
+
+  /** Check the new record alone: everything before it is already verified. */
+  private async assertVerifiableAppend(
+    signed: OpenLogsV2Record,
+    prevHash: string | null,
+    trustedKeys: readonly OpenLogsTrustedKey[],
+  ): Promise<void> {
+    const linked =
+      signed.prev_hash === prevHash &&
+      signed.hash === computeV2RecordHash(signed.entry, prevHash);
+    const checked = await this.verifyRecords([signed], trustedKeys);
+    if (!linked || !checked.signatures.ok || !checked.trust.ok) {
+      const reason = linked
+        ? (checked.signatures.error ?? checked.trust.error ?? "unknown verification failure")
+        : "chain link mismatch";
+      throw new Error(`OpenLogs refused an unverifiable append: ${reason}`);
+    }
+  }
+
+  /**
+   * Refuse to extend, and so overwrite the anchor of, a log that contradicts it.
+   * An anchor that cannot be read at all (say, an unmounted drive) is reported
+   * by {@link writeAnchor} instead of stopping work.
+   */
+  private async assertAnchorAgrees(
+    head: VerifiedHead,
+    trustedKeys: readonly OpenLogsTrustedKey[],
+  ): Promise<void> {
+    if (!this.anchorPath) return;
+    let raw: string;
+    try {
+      raw = await readFile(this.anchorPath, "utf8");
+    } catch {
+      return;
+    }
+    const check = checkAnchor(parseJson(raw), head, trustedKeys);
+    if (!check.ok) {
+      throw new Error(`OpenLogs external anchor ${this.anchorPath} disagrees with the local log: ${check.error}`);
+    }
+  }
+
+  private async writeAnchor(head: SignedLogHead): Promise<void> {
+    if (!this.anchorPath) return;
+    try {
+      await stat(dirname(this.anchorPath));
+      await this.writeJsonAtomic(this.anchorPath, head);
+    } catch (err) {
+      this.onAnchorFailure(
+        `could not update the external log anchor ${this.anchorPath} (${(err as Error)?.message ?? String(err)})`,
+      );
+    }
+  }
+
+  /**
+   * The signed head of the verified log, to keep somewhere this machine cannot
+   * change. Pass it back to {@link verify} later to detect a full local rollback.
+   */
+  async exportAnchor(): Promise<SignedLogHead> {
+    await this.ensureDir();
+    return this.withAppendLock(async () => {
+      if ((await this.readRaw()).length === 0) throw new Error("OpenLogs has no records to anchor yet");
+      const { head, keypair, trustedKeys } = await this.loadAppendState();
+      return this.signHead(
+        {
+          recordCount: head.recordCount,
+          chainHead: head.chainHead!,
+          logBytes: head.bytes,
+          logSha256: head.digest.copy().digest("hex"),
+        },
+        keypair,
+        trustedKeys,
+      );
+    });
+  }
+
+  /**
+   * Replace the signing key. The outgoing key signs a record naming its
+   * successor, so the whole history still verifies as one chain; afterwards the
+   * old private key is removed and new records signed with it are rejected.
+   */
+  async rotateKey(record: OpenLogRecord): Promise<{ previousKid: string; kid: string }> {
+    if (this.configuredTrustedKeys) {
+      throw new Error(
+        "OpenLogs trust roots are configured explicitly here; add the new key to that configuration instead of rotating locally",
+      );
+    }
+    return this.enqueue(async () => {
+      await this.ensureDir();
+      return this.withAppendLock(async () => {
+        if ((await this.readRaw()).length === 0) {
+          throw new Error("OpenLogs has no records yet, so there is no signing key in use to rotate");
+        }
+        const state = await this.loadAppendState();
+        // A leftover pending key from an interrupted attempt was never used; reuse it.
+        const next = await loadOrCreateKeypair(pendingKeyPath(this.keyPath));
+        const trustedKeys = isTrusted(next.kid, next.publicKeyHex, state.trustedKeys)
+          ? state.trustedKeys
+          : [...state.trustedKeys, localTrustKey(next)];
+        await this.writeTrustFile(trustedKeys);
+
+        const safe = redact(record);
+        await this.commit(
+          { ...state, trustedKeys },
+          {
+            actor: actorOf(safe),
+            tps: tpsOf(safe),
+            event: KEY_ROTATION_EVENT,
+            data: {
+              ...toEnvelopeData(safe),
+              // Added after redaction: a public key looks like a secret to the scrubber.
+              rotation: {
+                previousKid: state.keypair.kid,
+                nextKid: next.kid,
+                nextPublicKeyHex: next.publicKeyHex,
+              },
+            },
+          },
+          next,
+        );
+        await promotePendingKey(this.keyPath);
+        return { previousKid: state.keypair.kid, kid: next.kid };
       });
     });
+  }
+
+  /** Load the signing key, finishing a rotation that stopped just before the key swap. */
+  private async loadSigningKey(activeKid: string): Promise<OpenLogKeypair> {
+    const keypair = await loadOrCreateKeypair(this.keyPath);
+    const pendingPath = pendingKeyPath(this.keyPath);
+    if (keypair.kid === activeKid || !(await pathExists(pendingPath))) return keypair;
+    const pending = await loadOrCreateKeypair(pendingPath);
+    return pending.kid === activeKid ? promotePendingKey(this.keyPath) : keypair;
   }
 
   private async withAppendLock<T>(fn: () => Promise<T>): Promise<T> {
@@ -404,12 +684,11 @@ export class OpenLogWriter {
           throw err;
         }
       } catch (err) {
-        if ((err as NodeJS.ErrnoException).code !== "EEXIST") {
-          throw err;
-        }
-        if (await this.reclaimStaleLock(lockPath)) continue;
+        const held = (err as NodeJS.ErrnoException).code === "EEXIST";
+        if (!held && !isTransientFileContention(err)) throw err;
+        if (held && (await this.reclaimStaleLock(lockPath))) continue;
         if (Date.now() >= deadline) {
-          throw new Error(`OpenLogs append lock timed out: ${lockPath}`);
+          throw new Error(`OpenLogs append lock timed out: ${lockPath}`, { cause: err });
         }
         await new Promise((resolve) => setTimeout(resolve, 25));
       }
@@ -419,9 +698,11 @@ export class OpenLogWriter {
     } finally {
       await handle.close().catch(() => undefined);
       try {
-        const current = JSON.parse(await readFile(lockPath, "utf8")) as { token?: unknown };
+        const current = JSON.parse(
+          await retryFileContention(() => readFile(lockPath, "utf8")),
+        ) as { token?: unknown };
         if (current.token === token) {
-          await unlink(lockPath);
+          await retryFileContention(() => unlink(lockPath));
           await this.syncDirectory(dirname(lockPath));
         }
       } catch {
@@ -458,6 +739,7 @@ export class OpenLogWriter {
       }
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code === "ENOENT") return true;
+      if (isTransientFileContention(err)) return false;
       throw err;
     }
     if (ageMs < this.lockStaleMs) return false;
@@ -477,32 +759,14 @@ export class OpenLogWriter {
     return true;
   }
 
-  private async readStrict(): Promise<ParsedLog> {
-    let raw: string;
+  /** The log's exact bytes; empty when it does not exist yet. */
+  private async readRaw(): Promise<Buffer> {
     try {
-      raw = await readFile(this.path, "utf8");
+      return await readFile(this.path);
     } catch (err) {
-      if ((err as NodeJS.ErrnoException).code === "ENOENT") return { records: [] };
+      if ((err as NodeJS.ErrnoException).code === "ENOENT") return Buffer.alloc(0);
       throw err;
     }
-
-    const records: OpenLogsV2Record[] = [];
-    const lines = raw.split("\n");
-    for (let i = 0; i < lines.length; i++) {
-      const trimmed = lines[i]!.trim();
-      if (!trimmed) continue;
-      let parsed: unknown;
-      try {
-        parsed = JSON.parse(trimmed);
-      } catch {
-        return { records, error: "invalid JSON", index: i + 1 };
-      }
-      if (!isSignedRecordShape(parsed)) {
-        return { records, error: "not a signed OpenLogs v2 record", index: i + 1 };
-      }
-      records.push(parsed);
-    }
-    return { records };
   }
 
   private async readContinuity(): Promise<OpenLogContinuityState | undefined> {
@@ -523,10 +787,6 @@ export class OpenLogWriter {
       throw new Error(`OpenLogs continuity state has an invalid shape: ${this.continuityPath}`);
     }
     return parsed;
-  }
-
-  private async writeContinuity(state: OpenLogContinuityState): Promise<void> {
-    await this.writeJsonAtomic(this.continuityPath, state);
   }
 
   private async readTrustFile(): Promise<OpenLogsTrustedKey[] | undefined> {
@@ -583,19 +843,18 @@ export class OpenLogWriter {
       );
     }
 
-    const key: OpenLogsTrustedKey = {
-      kid: keypair.kid,
-      publicKeyHex: keypair.publicKeyHex,
-      actorPrefixes: ["user:"],
-      description: "Local-development IDEL OpenLogs key (not externally anchored)",
-    };
+    const key = localTrustKey(keypair);
+    await this.writeTrustFile([key]);
+    return [key];
+  }
+
+  private async writeTrustFile(trustedKeys: OpenLogsTrustedKey[]): Promise<void> {
     const configuration: StoredTrustConfiguration = {
       version: 1,
       assurance: "local-development-self-pinned-not-externally-anchored",
-      trustedKeys: [key],
+      trustedKeys,
     };
     await this.writeJsonAtomic(this.trustPath, configuration);
-    return [key];
   }
 
   private async loadTrustForVerify(): Promise<{
@@ -624,41 +883,9 @@ export class OpenLogWriter {
     keypair: OpenLogKeypair,
     trustedKeys: readonly OpenLogsTrustedKey[],
   ): void {
-    if (
-      !trustedKeys.some(
-        (key) =>
-          key.kid === keypair.kid &&
-          key.publicKeyHex.toLowerCase() === keypair.publicKeyHex.toLowerCase(),
-      )
-    ) {
+    if (!isTrusted(keypair.kid, keypair.publicKeyHex, trustedKeys)) {
       throw new Error(
         `OpenLogs signing key ${keypair.kid} is not present in the independent verifier trust configuration`,
-      );
-    }
-  }
-
-  private assertContinuity(
-    records: readonly OpenLogsV2Record[],
-    state: OpenLogContinuityState | undefined,
-    keypair: OpenLogKeypair,
-    trustedKeys: readonly OpenLogsTrustedKey[],
-  ): void {
-    if (!state) {
-      if (records.length > 0 && !this.allowUnanchoredLegacyAdoption) {
-        throw new Error(
-          "OpenLogs continuity checkpoint disappeared for an existing chain; refusing automatic reset",
-        );
-      }
-      return;
-    }
-    const check = checkContinuity(records, state, trustedKeys);
-    if (!check.ok) throw new Error(check.error ?? "OpenLogs continuity check failed");
-    if (
-      state.expectedKid !== keypair.kid ||
-      state.expectedPublicKeyHex.toLowerCase() !== keypair.publicKeyHex.toLowerCase()
-    ) {
-      throw new Error(
-        `OpenLogs signing key replacement detected: expected ${state.expectedKid}, found ${keypair.kid}`,
       );
     }
   }
@@ -684,7 +911,7 @@ export class OpenLogWriter {
       await handle.writeFile(JSON.stringify(value, null, 2) + "\n", "utf8");
       await handle.sync();
       await handle.close();
-      await rename(temporary, path);
+      await retryFileContention(() => rename(temporary, path));
       await this.syncDirectory(dirname(path));
     } catch (err) {
       await handle.close().catch(() => undefined);
@@ -752,26 +979,32 @@ export class OpenLogWriter {
    * Return the last `limit` audit records as plain {@link OpenLogRecord}s,
    * unwrapped from their signed envelopes — the shape callers (list.logs /
    * show.logs) expect. Records whose payload isn't a recognizable audit record
-   * are skipped.
+   * are skipped. A `started` record is returned only when no outcome followed
+   * it: the command is still running, or something stopped it midway.
    */
   async read(limit: number = DEFAULT_READ_LIMIT): Promise<OpenLogRecord[]> {
-    const signed = await this.readSigned(limit);
-    const out: OpenLogRecord[] = [];
-    for (const rec of signed) {
-      const data = rec.entry?.data;
-      const record = fromEnvelopeData(data);
-      if (record) out.push(record);
+    if (limit <= 0) return [];
+    const records: OpenLogRecord[] = [];
+    const completed = new Set<string>();
+    for (const signed of await this.readSigned(Number.POSITIVE_INFINITY)) {
+      const record = fromEnvelopeData(signed.entry?.data);
+      if (!record) continue;
+      records.push(record);
+      if (record.executionId && record.result !== "started") completed.add(record.executionId);
     }
-    return out;
+    return records
+      .filter((r) => r.result !== "started" || !r.executionId || !completed.has(r.executionId))
+      .slice(-limit);
   }
 
   /**
    * Verify the integrity and signatures of the whole on-disk chain. Returns the
    * SDK checks plus the durable local continuity checkpoint. Verifier trust is
    * loaded independently from the signing private key. The result labels this
-   * as local-development assurance and never claims external anchoring.
+   * as local-development assurance, and reports external anchoring only when a
+   * head stored elsewhere (`anchorPath`, or one passed in) agrees with the log.
    */
-  async verify(): Promise<OpenLogVerifyResult> {
+  async verify(options: { anchor?: unknown } = {}): Promise<OpenLogVerifyResult> {
     await this.ensureDir();
     return this.withAppendLock(async () => {
       let parsed: ParsedLog;
@@ -779,7 +1012,7 @@ export class OpenLogWriter {
       let continuity: OpenLogContinuityState | undefined;
       let observedRecords = 0;
       try {
-        parsed = await this.readStrict();
+        parsed = parseStrict(await this.readRaw());
         observedRecords = parsed.records.length;
         if (parsed.error) {
           return verificationFailure(
@@ -805,8 +1038,8 @@ export class OpenLogWriter {
       }
 
       const sdk = await this.verifyRecords(parsed.records, trust.keys);
-      const continuityCheck = continuity
-        ? checkContinuity(parsed.records, continuity, trust.keys)
+      const continuityCheck: OpenLogContinuityCheck = continuity
+        ? describeContinuity(parsed.records, continuity, trust.keys)
         : {
             ok: false,
             established: false,
@@ -815,26 +1048,119 @@ export class OpenLogWriter {
                 ? "OpenLogs continuity checkpoint is missing for an existing chain"
                 : "OpenLogs has no established continuity evidence",
           };
-      const ok = sdk.ok && continuityCheck.ok;
+      const anchor = await this.checkAnchors(options.anchor, parsed.records, trust.keys);
+      const ok = sdk.ok && continuityCheck.ok && (anchor?.ok ?? true);
       return {
         ...sdk,
         ok,
         ...(!ok
           ? {
-              error: sdk.ok
-                ? continuityCheck.error
-                : sdk.error ?? "OpenLogs cryptographic verification failed",
+              error: !sdk.ok
+                ? sdk.error ?? "OpenLogs cryptographic verification failed"
+                : !continuityCheck.ok
+                  ? continuityCheck.error
+                  : `OpenLogs external anchor: ${anchor?.error}`,
             }
           : {}),
         continuity: continuityCheck,
+        ...(anchor ? { anchor } : {}),
         assurance: {
           signing: "local-development",
-          externalAnchoring: false,
+          externalAnchoring: anchor?.ok ?? false,
           trustSource: trust.source,
         },
       };
     });
   }
+
+  /**
+   * True when nothing was ever recorded here: no log, key, trust, checkpoint, or
+   * anchor. {@link verify} stays strict and reports that state as unverifiable,
+   * because it cannot tell a new installation from one that was wiped completely.
+   */
+  async isUnused(): Promise<boolean> {
+    const evidence = [this.path, this.continuityPath, this.trustPath, resolveKeyPath(this.keyPath)];
+    if (this.anchorPath) evidence.push(this.anchorPath);
+    return !(await Promise.all(evidence.map(pathExists))).some(Boolean);
+  }
+
+  /** Compare with the supplied anchor and the configured one; the first disagreement wins. */
+  private async checkAnchors(
+    supplied: unknown,
+    records: readonly OpenLogsV2Record[],
+    trustedKeys: readonly OpenLogsTrustedKey[],
+  ): Promise<OpenLogAnchorCheck | undefined> {
+    const log = { recordCount: records.length, hashAt: (i: number) => records[i]?.hash };
+    const checks: OpenLogAnchorCheck[] = [];
+    if (supplied !== undefined) checks.push(checkAnchor(supplied, log, trustedKeys));
+    if (this.anchorPath) {
+      const path = this.anchorPath;
+      try {
+        const stored = parseJson(await readFile(path, "utf8"));
+        checks.push({ path, ...checkAnchor(stored, log, trustedKeys) });
+      } catch (err) {
+        checks.push({ path, ok: false, error: `cannot be read (${(err as Error).message})` });
+      }
+    }
+    return checks.find((check) => !check.ok) ?? checks[0];
+  }
+}
+
+const NEWLINE = 0x0a;
+
+function parseJson(raw: string): unknown {
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return undefined;
+  }
+}
+
+/** Parse every line, stopping at the first that is not a signed v2 record. */
+function parseStrict(raw: Buffer): ParsedLog {
+  const records: OpenLogsV2Record[] = [];
+  const lines = raw.toString("utf8").split("\n");
+  for (let i = 0; i < lines.length; i++) {
+    const trimmed = lines[i]!.trim();
+    if (!trimmed) continue;
+    const parsed = parseJson(trimmed);
+    if (parsed === undefined) return { records, error: "invalid JSON", index: i + 1 };
+    if (!isSignedRecordShape(parsed)) {
+      return { records, error: "not a signed OpenLogs v2 record", index: i + 1 };
+    }
+    records.push(parsed);
+  }
+  return { records };
+}
+
+/** Continuity for a verification report, including the checkpoint's own signature. */
+function describeContinuity(
+  records: readonly OpenLogsV2Record[],
+  state: OpenLogContinuityState,
+  trustedKeys: readonly OpenLogsTrustedKey[],
+): OpenLogContinuityCheck {
+  const { activeKid: _activeKid, ...check } = checkContinuity(records, state, trustedKeys);
+  if (check.ok && state.signature !== undefined && !(isSignedLogHead(state) && verifyLogHeadSignature(state))) {
+    return { ...check, ok: false, error: "OpenLogs continuity checkpoint signature is invalid" };
+  }
+  return check;
+}
+
+function assertActiveKey(keypair: OpenLogKeypair, activeKid: string): void {
+  if (keypair.kid !== activeKid) {
+    throw new Error(
+      `OpenLogs signing key replacement detected: expected ${activeKid}, found ${keypair.kid}`,
+    );
+  }
+}
+
+function localTrustKey(keypair: OpenLogKeypair): OpenLogsTrustedKey {
+  return {
+    kid: keypair.kid,
+    publicKeyHex: keypair.publicKeyHex,
+    actorPrefixes: ["user:"],
+    description: "Local-development IDEL OpenLogs key (not externally anchored)",
+  };
 }
 
 function isSignedRecordShape(value: unknown): value is OpenLogsV2Record {
@@ -849,23 +1175,6 @@ function isSignedRecordShape(value: unknown): value is OpenLogsV2Record {
     (record.prev_hash === null || typeof record.prev_hash === "string") &&
     !!record.sig &&
     typeof record.sig === "object"
-  );
-}
-
-function isContinuityState(value: unknown): value is OpenLogContinuityState {
-  if (!value || typeof value !== "object") return false;
-  const state = value as Partial<OpenLogContinuityState>;
-  return (
-    state.version === 1 &&
-    state.assurance === "local-development-not-externally-anchored" &&
-    typeof state.expectedKid === "string" &&
-    state.expectedKid.length > 0 &&
-    typeof state.expectedPublicKeyHex === "string" &&
-    /^[0-9a-f]{64}$/i.test(state.expectedPublicKeyHex) &&
-    Number.isSafeInteger(state.recordCount) &&
-    (state.recordCount ?? 0) > 0 &&
-    typeof state.chainHead === "string" &&
-    /^[0-9a-f]{64}$/i.test(state.chainHead)
   );
 }
 
@@ -908,56 +1217,6 @@ function validateTrustedKeys(
     kids.add(key.kid!);
   }
   return values.map((key) => ({ ...key }));
-}
-
-function checkContinuity(
-  records: readonly OpenLogsV2Record[],
-  state: OpenLogContinuityState,
-  trustedKeys: readonly OpenLogsTrustedKey[],
-): OpenLogContinuityCheck {
-  const base = {
-    established: true,
-    expectedRecords: state.recordCount,
-    expectedHead: state.chainHead,
-  };
-  const trusted = trustedKeys.some(
-    (key) =>
-      key.kid === state.expectedKid &&
-      key.publicKeyHex.toLowerCase() === state.expectedPublicKeyHex.toLowerCase(),
-  );
-  if (!trusted) {
-    return {
-      ...base,
-      ok: false,
-      error: `OpenLogs verifier trust replacement detected for ${state.expectedKid}`,
-    };
-  }
-  if (records.length < state.recordCount) {
-    return {
-      ...base,
-      ok: false,
-      error: `OpenLogs rollback/truncation detected: expected at least ${state.recordCount} records, found ${records.length}`,
-    };
-  }
-  const checkpointRecord = records[state.recordCount - 1];
-  if (!checkpointRecord || checkpointRecord.hash !== state.chainHead) {
-    return {
-      ...base,
-      ok: false,
-      error: "OpenLogs reset/rewrite detected: checkpoint chain head is absent",
-    };
-  }
-  const swapped = records.findIndex(
-    (record) => record.sig?.kid !== state.expectedKid,
-  );
-  if (swapped >= 0) {
-    return {
-      ...base,
-      ok: false,
-      error: `OpenLogs unexpected signing key at record ${swapped + 1}`,
-    };
-  }
-  return { ...base, ok: true };
 }
 
 function processIsAlive(pid: number): boolean {

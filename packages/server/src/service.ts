@@ -313,6 +313,7 @@ export class TerminalService {
   async verifyLogs(): Promise<unknown> {
     const writer = this.runtime.logWriter;
     if (!writer) return { ok: true, records: 0, reason: "no log writer" };
+    if (await writer.isUnused()) return { ok: true, records: 0, reason: "nothing recorded yet" };
     return await writer.verify();
   }
 
