@@ -3,6 +3,11 @@ packages:
 
 overrides:
   "@nextera.one/tps-standard": "file:./vendor/nextera.one-tps-standard-0.8.1.tgz"
+  # Desktop packaging toolchain only (electron-builder pins older majors with
+  # published advisories). None of these reach a shipped package. Drop each line
+  # once electron-builder's own range includes the fixed version.
+  "tar@<8.0.2": "^8.0.2"
+  "semver@>=7.0.0 <7.8.6": "^7.8.6"
 
 allowBuilds:
   electron-winstaller: false # NSIS targets do not use Squirrel/7-Zip selection
@@ -16,6 +21,3 @@ forceLegacyDeploy: true
 # deploy --prod updates pnpm's remembered install settings. Release commands
 # explicitly install with a frozen lockfile; do not auto-prune their toolchain.
 verifyDepsBeforeRun: false
-
-minimumReleaseAgeExclude:
-  - electron@42.4.1

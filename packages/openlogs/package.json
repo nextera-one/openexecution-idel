@@ -16,8 +16,8 @@
   "dependencies": {
     "@nextera.one/openlogs-sdk": "^2.2.0",
     "@nextera.one/tps-standard": "0.8.1",
-    "@noble/ed25519": "^3.1.0",
-    "@noble/hashes": "^2.2.0",
+    "@noble/ed25519": "^3.3.0",
+    "@noble/hashes": "^2.5.1",
     "@openexecution/types": "workspace:*",
     "ulid": "^3.0.2"
   },

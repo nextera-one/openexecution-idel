@@ -15,7 +15,7 @@
     "prepack": "node scripts/copy-core-registry.mjs"
   },
   "dependencies": {
-    "@noble/ed25519": "^3.1.0",
+    "@noble/ed25519": "^3.3.0",
     "@openexecution/types": "workspace:*"
   },
   "files": [
