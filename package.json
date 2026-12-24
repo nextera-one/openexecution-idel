@@ -10,7 +10,7 @@
     "sync:xterm": "node scripts/sync-xterm-assets.mjs",
     "sync:vscode": "node scripts/sync-vscode-parser.mjs",
     "check:vscode": "node scripts/sync-vscode-parser.mjs --check",
-    "test": "vitest run && node --test desktop/shell.test.cjs",
+    "test": "vitest run && node --test \"desktop/*.test.cjs\"",
     "test:watch": "vitest",
     "typecheck": "tsc --build --pretty false",
     "lint": "oxlint --type-aware",

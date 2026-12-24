@@ -1,5 +1,7 @@
 const { cp } = require('node:fs/promises');
 const { join, resolve } = require('node:path');
+const { signingConfig } = require('./signing.cjs');
+const signing = signingConfig(process.platform);
 module.exports = {
   appId: 'one.nextera.openexecution.idel', productName: 'OpenExecution IDEL',
   directories: { app: 'dist/desktop-stage/app', output: 'dist/installers' },
@@ -15,8 +17,9 @@ module.exports = {
   icon: 'desktop/icon.png',
   artifactName: 'IDEL-${version}-${os}-${arch}.${ext}',
   publish: null,
-  win: { target: [{ target: 'nsis', arch: ['x64'] }] },
+  forceCodeSigning: signing.forceCodeSigning,
+  win: { target: [{ target: 'nsis', arch: ['x64'] }], ...signing.win },
   nsis: { oneClick: false, perMachine: false, allowToChangeInstallationDirectory: true, deleteAppDataOnUninstall: false },
-  mac: { target: ['dmg'], category: 'public.app-category.developer-tools', hardenedRuntime: true },
-  linux: { target: ['AppImage', 'deb'], icon: 'desktop/icons', category: 'Development', maintainer: 'Nextera One', executableName: 'idel-desktop' },
+  mac: { target: ['dmg'], category: 'public.app-category.developer-tools', hardenedRuntime: true, ...signing.mac },
+  linux: { target: ['AppImage', 'deb'], icon: 'desktop/icons', category: 'Development', maintainer: 'Nextera One', executableName: 'idel-desktop', syncDesktopName: true },
 };

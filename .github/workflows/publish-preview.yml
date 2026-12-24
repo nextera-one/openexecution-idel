@@ -72,6 +72,8 @@ jobs:
           JS
           node scripts/release-manifest.mjs dist/release "$RELEASE_TAG"
           printf 'Source: %s\nCandidate run: https://github.com/%s/actions/runs/%s\n' "$SOURCE_SHA" "$GH_REPO" "$CANDIDATE_RUN_ID" > dist/release/PROVENANCE.txt
+          # Candidates built before signing was reported carry no signing files.
+          find dist/publish -name 'signing-*.json' -exec cat {} + >> dist/release/PROVENANCE.txt
       - name: Publish preview with installation notes
         env:
           SOURCE_SHA: ${{ steps.candidate.outputs.sha }}

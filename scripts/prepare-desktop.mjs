@@ -31,6 +31,8 @@ await cp(join(root, 'LICENSE'), join(stage, 'app/LICENSE'));
 const metadata = JSON.parse(await readFile(join(root, 'package.json'), 'utf8'));
 await writeFile(join(stage, 'app/package.json'), JSON.stringify({
   name: 'openexecution-idel-desktop', version: metadata.version, main: 'main.cjs',
+  // Lets Linux desktops match the running window to its launcher and icon.
+  desktopName: 'idel-desktop.desktop',
   description: metadata.description, author: metadata.author, license: metadata.license,
 }, null, 2));
 const check = spawnSync(process.execPath, [join(stage, 'runtime/artifact-smoke.mjs'), join(stage, 'runtime')], { cwd: stage, stdio: 'inherit' });
