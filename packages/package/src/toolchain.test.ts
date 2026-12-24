@@ -1,6 +1,7 @@
 import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { zstdDecompressSync } from "node:zlib";
 
 import { afterEach, describe, expect, it } from "vitest";
 
@@ -8,6 +9,7 @@ import {
   createBundleTar,
   createEmptyLock,
   manifestDigest,
+  packBundle,
   ManifestValidationError,
   parseManifest,
   parseLock,
@@ -89,6 +91,22 @@ describe("IDEL Package v1", () => {
     const second = await createBundleTar({ root, manifest });
     expect(sha256(first.bytes)).toBe(sha256(second.bytes));
     expect(first.index).toEqual(second.index);
+  });
+
+  it("packs a bundle without any installed compression tool", async () => {
+    const root = await project();
+    const manifest = parseManifest(VALID);
+    const path = process.env["PATH"];
+    process.env["PATH"] = "";
+    try {
+      const packed = await packBundle({ root, manifest, outputPath: join(root, "dist/a.idelb") });
+      const again = await packBundle({ root, manifest, outputPath: join(root, "dist/b.idelb") });
+      expect(again.digest).toBe(packed.digest);
+      const { bytes } = await createBundleTar({ root, manifest });
+      expect(zstdDecompressSync(await readFile(packed.outputPath))).toEqual(bytes);
+    } finally {
+      process.env["PATH"] = path;
+    }
   });
 
   it("rejects declared exports that do not exist", async () => {

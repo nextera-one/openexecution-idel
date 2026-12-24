@@ -27,6 +27,8 @@ export async function resolveManifest(
   registry: PackageRegistryClient,
   idelVersion: string,
   policyDigest = `sha256:${"0".repeat(64)}`,
+  /** Versions to keep when the constraints still allow them, by package name. */
+  preferred: ReadonlyMap<string, string> = new Map(),
 ): Promise<ResolutionResult> {
   const rootConstraints = new Map<string, string[]>();
   for (const [name, range] of Object.entries(manifest.dependencies ?? {})) {
@@ -38,6 +40,7 @@ export async function resolveManifest(
     rootConstraints,
     available,
     registry,
+    preferred,
   );
   if (!solved) {
     throw new ResolutionError(
@@ -102,6 +105,7 @@ async function solve(
   constraints: Map<string, string[]>,
   available: Map<string, PackageVersionRecord[]>,
   registry: PackageRegistryClient,
+  preferred: ReadonlyMap<string, string>,
 ): Promise<Map<string, PackageVersionRecord> | undefined> {
   for (const [name, record] of assignments) {
     const ranges = constraints.get(name) ?? [];
@@ -120,7 +124,9 @@ async function solve(
       .filter((record) =>
         record.lifecycle === "published" || record.lifecycle === "deprecated",
       )
-      .sort((left, right) => compareVersions(right.version, left.version));
+      .sort((left, right) =>
+        Number(right.version === preferred.get(name)) - Number(left.version === preferred.get(name)) ||
+        compareVersions(right.version, left.version));
     available.set(name, candidates);
   }
   const ranges = constraints.get(name) ?? [];
@@ -140,6 +146,7 @@ async function solve(
       nextConstraints,
       available,
       registry,
+      preferred,
     );
     if (result) return result;
   }

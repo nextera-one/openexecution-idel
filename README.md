@@ -369,12 +369,21 @@ CBOR, so formatting and source order do not change its digest. (Workflows differ
 their steps run in order, so reordering them does change the digest that
 `idel run` prints.) `idel pack` creates a
 UTF-8-byte-sorted ustar archive with normalized ownership, modes, and timestamps,
-adds a canonical `IDEL-BUNDLE.json` index, and compresses it with deterministic
-single-threaded zstd settings. Symlinks, device files, absolute paths, parent
+adds a canonical `IDEL-BUNDLE.json` index, and compresses it with Node's built-in
+zstd at fixed settings (set `IDEL_ZSTD` to use an external binary; Node older
+than 22.15 needs one). Symlinks, device files, absolute paths, parent
 traversal, duplicate names, and undeclared missing exports fail closed.
 Credential-like files such as `.env*`, private-key formats, JKS/PKCS#12
 keystores, and Firebase admin credentials are rejected; packages declare secret
 references instead of distributing secret bytes.
+
+`idel outdated` compares dependencies with their repositories, and `idel update`
+moves them to the newest compatible version and rewrites the lock. Name a
+dependency to update only that one, or add `@latest` or `@<version>` to cross a
+major version deliberately. In a package, updates stay within the declared
+ranges. In a project, npm, PyPI, Cargo, Maven, and IDEL repositories are checked
+at the endpoints in `repositories.idel`; other kinds are listed as unsupported,
+never guessed. Add `--dry-run` to see the changes first.
 
 The lock command creates native lowercase IDEL Structure in `idel.lock` and
 verifies manifest drift. Registry-backed installation writes exact package

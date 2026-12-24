@@ -33,7 +33,15 @@ import {
 } from "@openexecution/package/toolchain";
 
 import type { CliInvocation } from "./argv.js";
-import { runPackageCommand } from "./package-command.js";
+import { renderResult, runPackageCommand } from "./package-command.js";
+import {
+  availableVersions,
+  defaultRepositoryFor,
+  newestVersions,
+  parseCoordinate,
+  type Repository,
+  type VersionedCoordinate,
+} from "./repository-versions.js";
 
 const DEPENDENCY_COMMANDS = new Set([
   "depend.package.external",
@@ -73,11 +81,12 @@ export async function runUniversalCommand(
 ): Promise<UniversalCommandOutput> {
   try {
     if (
-      invocation.command === "resolve" &&
+      ["resolve", "outdated", "update"].includes(invocation.command) &&
+      invocation.flags.filePath === undefined &&
       await exists(resolve(cwd, invocation.flags.manifestPath ?? "package.idel"))
     ) {
       return runPackageCommand(
-        { ...invocation, mode: "package", command: "resolve" },
+        { ...invocation, mode: "package" },
         cwd,
       );
     }
@@ -114,10 +123,7 @@ async function execute(
     case "outdated":
       return outdatedCommand(invocation, root);
     case "update":
-      throw universalError(
-        "IDEL_UPDATE_REQUIRES_ADAPTER",
-        "update requires a repository adapter resolution pass; run idel resolve after the adapter is installed",
-      );
+      return updateCommand(invocation, root);
     case "repository":
     case "repo":
       return repositoryCommand(invocation, root);
@@ -455,30 +461,213 @@ async function whyDependency(
   };
 }
 
+interface DependencyCheck {
+  name: string;
+  coordinate: string;
+  status: "current" | "outdated" | "pinned" | "unsupported" | "error";
+  current?: string;
+  /** Newest version compatible with the current one; what `idel update` picks. */
+  compatible?: string;
+  latest?: string;
+  message?: string;
+}
+
+interface CheckedDependency {
+  report: DependencyCheck;
+  command: StructureCommand;
+  parsed?: VersionedCoordinate;
+  versions?: string[];
+  digests?: Map<string, string>;
+}
+
 async function outdatedCommand(
   invocation: CliInvocation,
   root: string,
 ): Promise<Record<string, unknown>> {
-  const projectPath = resolve(
-    root,
-    invocation.flags.filePath ?? "project.idel",
-  );
-  const document = projectDocument(await readFile(projectPath, "utf8"));
-  const dependencies = document.commands[0]!.commands
-    .filter((command) => DEPENDENCY_COMMANDS.has(command.name))
-    .map((command) => ({
-      name: command.label,
-      declaration: command.name,
-      coordinate: coordinateOf(command),
-      status: "adapter-check-required",
-    }));
+  const projectPath = projectFile(invocation, root);
+  const checked = await checkDependencies(await readFile(projectPath, "utf8"), root);
+  const dependencies = checked.map(({ report }) => report);
   return {
     command: "outdated",
     project: projectPath,
     dependencies,
-    checked: false,
-    message: "install the applicable repository adapters, then run idel resolve",
+    outdated: dependencies.filter(({ status }) => status === "outdated").length,
+    checked: dependencies.every(({ status }) => status !== "error" && status !== "unsupported"),
   };
+}
+
+/**
+ * Move dependencies to newer versions and rewrite the lock. Without a version,
+ * a dependency stays within its compatible range; `name@latest` or
+ * `name@<version>` crosses it deliberately.
+ */
+async function updateCommand(
+  invocation: CliInvocation,
+  root: string,
+): Promise<Record<string, unknown>> {
+  const projectPath = projectFile(invocation, root);
+  let source = await readFile(projectPath, "utf8");
+  const document = projectDocument(source);
+  const requested = new Map(
+    invocation.arguments.map((argument) => {
+      const separator = argument.lastIndexOf("@");
+      return separator > 0
+        ? [argument.slice(0, separator), argument.slice(separator + 1)]
+        : [argument, undefined];
+    }),
+  );
+  for (const name of requested.keys()) {
+    if (findDependency(document, name!) === undefined) {
+      throw universalError("IDEL_DEPENDENCY_NOT_FOUND", `dependency ${name} was not found`);
+    }
+  }
+
+  const checked = await checkDependencies(source, root, new Set(requested.keys() as Iterable<string>));
+  const updated: Array<{ name: string; from: string; to: string }> = [];
+  const skipped: DependencyCheck[] = [];
+  for (const { report, command, parsed, versions, digests } of checked) {
+    if (parsed === undefined || versions === undefined) {
+      skipped.push(report);
+      continue;
+    }
+    const wanted = requested.get(report.name);
+    const target = wanted === undefined ? report.compatible! : wanted === "latest" ? report.latest! : wanted;
+    if (!versions.includes(target)) {
+      throw universalError("IDEL_UPDATE_VERSION_NOT_FOUND", `${report.name} has no version ${target}`);
+    }
+    if (target === parsed.version) continue;
+    source = replaceInCommand(source, command, [
+      [report.coordinate, parsed.withVersion(target, digests?.get(target))],
+      ...integrityChange(command, digests?.get(target)),
+    ]);
+    updated.push({ name: report.name, from: parsed.version, to: target });
+  }
+
+  const failed = skipped.find(({ name, status }) => status === "error" || requested.has(name));
+  if (failed !== undefined) {
+    throw universalError(
+      "IDEL_UPDATE_CHECK_FAILED",
+      `${failed.name}: ${failed.message ?? failed.status}; nothing was changed`,
+    );
+  }
+  if (updated.length > 0 && !invocation.flags.dryRun) {
+    await writeAtomic(projectPath, formatStructure(source));
+    await resolveProject(invocation, root);
+  }
+  return {
+    command: "update",
+    project: projectPath,
+    updated,
+    skipped,
+    written: updated.length > 0 && !invocation.flags.dryRun,
+  };
+}
+
+function projectFile(invocation: CliInvocation, root: string): string {
+  const path = resolve(root, invocation.flags.filePath ?? "project.idel");
+  ensureChild(root, path);
+  return path;
+}
+
+async function checkDependencies(
+  source: string,
+  root: string,
+  only: ReadonlySet<string> = new Set(),
+): Promise<CheckedDependency[]> {
+  const catalog = await repositoryCatalog(root);
+  const commands = projectDocument(source).commands[0]!.commands.filter(
+    (command) =>
+      DEPENDENCY_COMMANDS.has(command.name) &&
+      (only.size === 0 || only.has(command.label ?? "") || only.has(coordinateOf(command) ?? "")),
+  );
+  return Promise.all(commands.map((command) => checkDependency(command, catalog)));
+}
+
+async function checkDependency(
+  command: StructureCommand,
+  catalog: ReadonlyMap<string, Repository>,
+): Promise<CheckedDependency> {
+  const coordinate = coordinateOf(command);
+  if (command.label === undefined || coordinate === undefined) {
+    throw universalError(
+      "IDEL_DEPENDENCY_COORDINATE_REQUIRED",
+      `${command.name} must have a label and coordinate`,
+    );
+  }
+  const base = { name: command.label, coordinate };
+  if (command.name === "depend.source.repository") {
+    return { command, report: { ...base, status: "pinned", message: "pinned to an exact commit" } };
+  }
+  const parsed = parseCoordinate(coordinate);
+  if (parsed === undefined) {
+    return { command, report: { ...base, status: "unsupported", message: "the coordinate has no version" } };
+  }
+  const repositoryName = constructorText(
+    command.assignments.find(({ path }) => path === "repository")?.value ?? "",
+  );
+  const repository =
+    parsed.endpoint !== undefined
+      ? { kind: parsed.kind, endpoint: parsed.endpoint }
+      : repositoryName === undefined
+        ? undefined
+        : catalog.get(repositoryName) ?? defaultRepositoryFor(repositoryName);
+  try {
+    const available = repository && await availableVersions(repository, parsed.name);
+    if (available === undefined) {
+      return {
+        command,
+        report: {
+          ...base,
+          current: parsed.version,
+          status: "unsupported",
+          message: repository === undefined
+            ? `no endpoint is known for repository ${repositoryName ?? "(none)"}; add it with idel repository add`
+            : `version lookup is not built in for ${repository.kind} repositories`,
+        },
+      };
+    }
+    const newest = newestVersions(parsed.version, available);
+    return {
+      command,
+      parsed,
+      versions: available.versions,
+      ...(available.digests ? { digests: available.digests } : {}),
+      report: {
+        ...base,
+        current: parsed.version,
+        ...newest,
+        status: newest.latest === parsed.version ? "current" : "outdated",
+      },
+    };
+  } catch (error) {
+    return {
+      command,
+      report: { ...base, current: parsed.version, status: "error", message: (error as Error).message },
+    };
+  }
+}
+
+async function repositoryCatalog(root: string): Promise<Map<string, Repository>> {
+  const source = await readOptional(join(root, "repositories.idel"));
+  const catalog = new Map<string, Repository>();
+  if (source === undefined) return catalog;
+  for (const command of repositoryDocument(source).commands[0]!.commands) {
+    const field = (path: string) => command.assignments.find((assignment) => assignment.path === path)?.value;
+    const kind = field("kind");
+    const endpoint = constructorText(field("endpoint") ?? "");
+    if (command.label === undefined || endpoint === undefined) continue;
+    if (typeof kind !== "object" || Array.isArray(kind) || kind.kind !== "enum") continue;
+    catalog.set(command.label, { kind: kind.name.replace(/^repository\./u, ""), endpoint });
+  }
+  return catalog;
+}
+
+/** A recorded content digest must follow the version it belongs to. */
+function integrityChange(command: StructureCommand, digest: string | undefined): Array<[string, string]> {
+  const integrity = constructorText(
+    command.assignments.find(({ path }) => path === "integrity")?.value ?? "",
+  );
+  return integrity === undefined || digest === undefined ? [] : [[integrity, digest]];
 }
 
 async function repositoryCommand(
@@ -853,11 +1042,12 @@ function insertRootCommand(source: string, command: string): string {
   return `${source.slice(0, closing).trimEnd()}\n\n${indented}\n}\n`;
 }
 
-function removeLabeledCommand(
+/** Locate `<command> "<label>" { … }` in the source text. */
+function commandRange(
   source: string,
   command: string,
   label: string,
-): string {
+): { start: number; end: number } {
   const needle = `${command} ${quote(label)}`;
   const commandIndex = source.indexOf(needle);
   if (commandIndex < 0) {
@@ -870,10 +1060,30 @@ function removeLabeledCommand(
   if (open < 0) {
     throw universalError("IDEL_EDIT_BLOCK_INVALID", "command block is missing {");
   }
-  const close = matchingBrace(source, open);
-  let start = source.lastIndexOf("\n", commandIndex);
+  return { start: commandIndex, end: matchingBrace(source, open) + 1 };
+}
+
+/** Replace quoted strings inside one command, leaving comments and layout alone. */
+function replaceInCommand(
+  source: string,
+  command: StructureCommand,
+  changes: Array<[from: string, to: string]>,
+): string {
+  const { start, end } = commandRange(source, command.name, command.label!);
+  let block = source.slice(start, end);
+  for (const [from, to] of changes) block = block.replace(quote(from), () => quote(to));
+  return `${source.slice(0, start)}${block}${source.slice(end)}`;
+}
+
+function removeLabeledCommand(
+  source: string,
+  command: string,
+  label: string,
+): string {
+  const range = commandRange(source, command, label);
+  let start = source.lastIndexOf("\n", range.start);
   start = start < 0 ? 0 : start + 1;
-  let end = close + 1;
+  let { end } = range;
   while (end < source.length && (source[end] === " " || source[end] === "\t")) end++;
   if (source[end] === "\n") end++;
   if (source[end] === "\n") end++;
@@ -1143,7 +1353,7 @@ function success(
     exitCode: 0,
     text: invocation.flags.json
       ? `${JSON.stringify({ ok: true, result })}\n`
-      : `${render(result)}\n`,
+      : `${renderResult(result)}\n`,
   };
 }
 
@@ -1167,27 +1377,6 @@ function failure(
       ? `${JSON.stringify(envelope)}\n`
       : `${envelope.error.code}: ${envelope.error.message}\n`,
   };
-}
-
-function render(value: unknown, prefix = ""): string {
-  if (Array.isArray(value)) {
-    return value
-      .map((child, index) => render(child, `${prefix}[${index}]`))
-      .join("\n");
-  }
-  if (typeof value === "object" && value !== null) {
-    return Object.entries(value)
-      .filter(([, child]) => child !== undefined)
-      .map(([key, child]) => {
-        const path = prefix ? `${prefix}.${key}` : key;
-        return typeof child === "object" && child !== null
-          ? render(child, path)
-          : `${path}: ${String(child)}`;
-      })
-      .filter(Boolean)
-      .join("\n");
-  }
-  return `${prefix}: ${String(value)}`;
 }
 
 function universalError(

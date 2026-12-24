@@ -32,7 +32,8 @@ USAGE
   idel resolve                        resolve package dependencies to idel.lock
   idel add <coordinate>               add pkg:, git+, or idel:// dependency
   idel remove <dependency>            remove a direct project dependency
-  idel outdated                       list dependencies requiring adapter checks
+  idel outdated                       list dependencies that have newer versions
+  idel update [name[@version] ...]    move dependencies to newer compatible versions and re-lock
   idel why <dependency>               explain why a dependency is present
   idel repository list                list repository providers
   idel repository add <name>          add a repository provider

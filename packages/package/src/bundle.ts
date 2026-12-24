@@ -8,6 +8,8 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
+import { promisify } from "node:util";
+import * as zlib from "node:zlib";
 
 import { canonicalBytes, compareUtf8, sha256 } from "./canonical.js";
 import { manifestDigest, validatePackagePath } from "./manifest.js";
@@ -324,10 +326,27 @@ function writeOctal(
   target[offset + length - 1] = 0;
 }
 
-function compressZstd(input: Buffer): Promise<Buffer> {
+/**
+ * Compress with Node's own zstd, which needs no installed tool. `IDEL_ZSTD`
+ * selects an external binary instead, and so does Node older than 22.15.
+ */
+async function compressZstd(input: Buffer): Promise<Buffer> {
+  const external = process.env["IDEL_ZSTD"];
+  if (external || typeof zlib.zstdCompress !== "function") {
+    return compressWithTool(external || "zstd", input);
+  }
+  return promisify(zlib.zstdCompress)(input, {
+    params: {
+      [zlib.constants.ZSTD_c_compressionLevel]: 19,
+      [zlib.constants.ZSTD_c_checksumFlag]: 1,
+    },
+  });
+}
+
+function compressWithTool(tool: string, input: Buffer): Promise<Buffer> {
   return new Promise((resolvePromise, reject) => {
     const command = spawn(
-      process.env["IDEL_ZSTD"] ?? "zstd",
+      tool,
       ["--compress", "--stdout", "--quiet", "-19", "--threads=1"],
       { stdio: ["pipe", "pipe", "pipe"] },
     );
@@ -339,7 +358,7 @@ function compressZstd(input: Buffer): Promise<Buffer> {
       reject(
         new BundleError(
           "IDEL_BUNDLE_ZSTD_UNAVAILABLE",
-          `zstd is required to create .idelb files: ${error.message}`,
+          `creating .idelb files needs Node 22.15 or newer, or the zstd tool: ${error.message}`,
         ),
       );
     });

@@ -3,6 +3,7 @@ import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 
 import {
+  compareVersions,
   createBundleTar,
   createEmptyLock,
   loadLock,
@@ -11,6 +12,7 @@ import {
   PackageRegistryClient,
   packBundle,
   resolveManifest,
+  satisfies,
   serializeLock,
   verifyLockForManifest,
   type IdelLock,
@@ -36,7 +38,7 @@ export async function runPackageCommand(
       exitCode: 0,
       text: invocation.flags.json
         ? `${JSON.stringify({ ok: true, result })}\n`
-        : `${render(result)}\n`,
+        : `${renderResult(result)}\n`,
     };
   } catch (error) {
     const typed = error as Error & { code?: string; path?: string };
@@ -104,6 +106,10 @@ async function execute(
     }
     case "resolve":
       return resolveCommand(invocation, root, manifestPath);
+    case "outdated":
+      return outdatedCommand(invocation, root, manifestPath);
+    case "update":
+      return updateCommand(invocation, root, manifestPath);
     case "lock":
       return lockCommand(invocation, root, manifestPath);
     case "install":
@@ -142,6 +148,96 @@ async function resolveCommand(
     fetched: false,
     verified: true,
   };
+}
+
+async function outdatedCommand(
+  invocation: CliInvocation,
+  root: string,
+  manifestPath: string,
+): Promise<Record<string, unknown>> {
+  const manifest = await loadManifest(manifestPath);
+  const locked = lockedVersions(await loadOptionalLock(lockPath(invocation, root)));
+  const client = registryClient(invocation);
+  const dependencies = await Promise.all(
+    Object.entries(manifest.dependencies ?? {}).map(async ([name, range]) => {
+      const records = await client.versions(name);
+      const installable = records
+        .filter(({ lifecycle }) => lifecycle === "published" || lifecycle === "deprecated")
+        .map(({ version }) => version)
+        .sort(compareVersions);
+      const current = locked.get(name);
+      const compatible = installable.filter((version) => satisfies(version, range)).at(-1);
+      const latest = installable.filter((version) => satisfies(version, "*")).at(-1);
+      const lifecycle = records.find(({ version }) => version === current)?.lifecycle;
+      const status =
+        current === undefined ? "not-locked" :
+        lifecycle !== "published" && lifecycle !== "deprecated" ? "withdrawn" :
+        latest !== undefined && compareVersions(latest, current) > 0 ? "outdated" :
+        "current";
+      return { name, range, status, current, compatible, latest };
+    }),
+  );
+  return {
+    command: "outdated",
+    manifest: manifestPath,
+    dependencies,
+    outdated: dependencies.filter(({ status }) => status !== "current").length,
+    checked: true,
+  };
+}
+
+/** Re-resolve all packages, or only the named ones, within their declared ranges. */
+async function updateCommand(
+  invocation: CliInvocation,
+  root: string,
+  manifestPath: string,
+): Promise<Record<string, unknown>> {
+  const manifest = await loadManifest(manifestPath);
+  const lockfilePath = lockPath(invocation, root);
+  const before = lockedVersions(await loadOptionalLock(lockfilePath));
+  const names = new Set(invocation.arguments);
+  for (const name of names) {
+    if (!before.has(name) && manifest.dependencies?.[name] === undefined) {
+      throw commandError("IDEL_DEPENDENCY_NOT_FOUND", `dependency ${name} was not found`);
+    }
+  }
+  const keep = names.size === 0 ? new Map() : new Map([...before].filter(([name]) => !names.has(name)));
+  const { lock } = await resolveManifest(manifest, registryClient(invocation), VERSION, undefined, keep);
+  const after = lockedVersions(lock);
+  const updated = [...new Set([...before.keys(), ...after.keys()])]
+    .sort()
+    .map((name) => ({ name, from: before.get(name) ?? null, to: after.get(name) ?? null }))
+    .filter(({ from, to }) => from !== to);
+  if (!invocation.flags.dryRun) await writeAtomic(lockfilePath, serializeLock(lock));
+  return {
+    command: "update",
+    lockfile: lockfilePath,
+    updated,
+    written: !invocation.flags.dryRun,
+    ...(updated.length > 0 && !invocation.flags.dryRun ? { next: "idel install --immutable" } : {}),
+  };
+}
+
+function lockPath(invocation: CliInvocation, root: string): string {
+  return resolve(root, invocation.flags.lockfilePath ?? "idel.lock");
+}
+
+async function loadOptionalLock(path: string): Promise<IdelLock | undefined> {
+  try {
+    return await loadLock(path);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+    throw error;
+  }
+}
+
+function lockedVersions(lock: IdelLock | undefined): Map<string, string> {
+  return new Map(
+    Object.keys(lock?.packages ?? {}).map((coordinate) => {
+      const { name, version } = splitCoordinate(coordinate);
+      return [name, version];
+    }),
+  );
 }
 
 async function installCommand(
@@ -424,10 +520,36 @@ async function lockCommand(
   );
 }
 
-function render(result: Record<string, unknown>): string {
-  return Object.entries(result)
-    .map(([key, value]) => `${key}: ${String(value)}`)
-    .join("\n");
+/** Text form of a command result: one `path: value` per line, one line per list item. */
+export function renderResult(value: unknown, prefix = ""): string {
+  if (Array.isArray(value)) {
+    if (value.length === 0) return `${prefix}: none`;
+    if (value.every(isFlat)) {
+      return [`${prefix}:`, ...value.map((item) => `  - ${renderItem(item)}`)].join("\n");
+    }
+    return value.map((child, index) => renderResult(child, `${prefix}[${index}]`)).join("\n");
+  }
+  if (typeof value === "object" && value !== null) {
+    return Object.entries(value)
+      .filter(([, child]) => child !== undefined)
+      .map(([key, child]) => renderResult(child, prefix ? `${prefix}.${key}` : key))
+      .filter(Boolean)
+      .join("\n");
+  }
+  return `${prefix}: ${String(value)}`;
+}
+
+function isFlat(item: unknown): boolean {
+  return typeof item !== "object" || item === null ||
+    (!Array.isArray(item) && Object.values(item).every((field) => typeof field !== "object" || field === null));
+}
+
+function renderItem(item: unknown): string {
+  if (typeof item !== "object" || item === null) return String(item);
+  return Object.entries(item)
+    .filter(([, field]) => field !== undefined)
+    .map(([key, field]) => `${key}=${String(field)}`)
+    .join("  ");
 }
 
 function safeSegment(value: string): string {
