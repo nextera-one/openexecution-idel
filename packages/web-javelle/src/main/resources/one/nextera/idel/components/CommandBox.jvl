@@ -31,6 +31,10 @@ public final class CommandBox {
   /** The list holds whole lines to type instead of endings for the current word. */
   @State private boolean wholeLines = false;
   @State private int selected = -1;
+  /** The list for the line as it is now is still on its way. */
+  @State private boolean awaited = false;
+  /** Tab was pressed meanwhile. */
+  @State private boolean tabbed = false;
   /** Grey text after the cursor. */
   @State private String ghost = "";
   @State private List<Json> suggestions = [];
@@ -98,6 +102,8 @@ public final class CommandBox {
   }
 
   public void closeList() {
+    awaited = false;
+    tabbed = false;
     completions = [];
     selected = -1;
   }
@@ -137,11 +143,17 @@ public final class CommandBox {
       return;
     }
     int asked = edit;
+    awaited = true;
+    tabbed = false;
     Timers.setTimeout(() -> {
       if (asked != edit) { return; }
       ServerApi.call("POST", "/api/complete", { "input": at.command }, (status, found) -> {
         if (asked != edit) { return; }
+        boolean pressed = tabbed;
+        awaited = false;
+        tabbed = false;
         showList(status == 200 ? found : [], false);
+        if (pressed) { completeWord(); }
       });
     }, 90);
   }
@@ -350,12 +362,19 @@ public final class CommandBox {
     }
     if (event.key == "Tab" && !event.shiftKey) {
       PageApi.hold(event);
-      if (selected < 0 && best != null && best.reason == "shorthand") {
-        setLine(best.command.contains("=") ? best.command : best.command + " ");
-        complete();
-      } else if (listed) { take(completions.get(Math.max(0, selected))); }
-      else if (typed == "" && canSuggest()) { showNext(); }
+      completeWord();
     }
+  }
+
+  public void completeWord() {
+    Json best = shownSuggestion();
+    if (selected < 0 && best != null && best.reason == "shorthand") {
+      setLine(best.command.contains("=") ? best.command : best.command + " ");
+      complete();
+    }
+    else if (selected < 0 && awaited) { tabbed = true; }
+    else if (completions.size() > 0) { take(completions.get(Math.max(0, selected))); }
+    else if (typed == "" && canSuggest()) { showNext(); }
   }
 
   /** Asks the AI provider what to run next. It gets the recent commands, not their output. */

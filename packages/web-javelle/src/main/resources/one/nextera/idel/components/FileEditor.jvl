@@ -1,0 +1,269 @@
+<template>
+  <section data-jv-component="file-editor" role="region" :id="tab.id + '-panel'" :aria-labelledby="tab.id" :class="tab.dirty ? 'editor-workspace editor-card dirty' : 'editor-workspace editor-card'" :hidden="!active">
+    <div class="editor-head">
+      <div class="editor-title">{{ tab.title }}</div>
+      <span class="editor-lang">{{ language }}</span>
+      <span class="editor-status">{{ progress }}</span>
+      <div class="editor-tools">
+        <j-button class="editor-btn" title="Undo" :disabled="at == 0" data-jvl-on-click="go(at - 1)">Undo</j-button>
+        <j-button class="editor-btn" title="Redo" :disabled="at == past.size() - 1" data-jvl-on-click="go(at + 1)">Redo</j-button>
+        <j-button class="editor-btn" title="Save" :disabled="busy" data-jvl-on-click="save">Save</j-button>
+        <j-button class="editor-btn" title="Save As" :disabled="busy" data-jvl-on-click="saveAs">Save As</j-button>
+        <j-button class="editor-btn" title="Find" data-jvl-on-click="find(false)">Find</j-button>
+        <j-button class="editor-btn" title="Reload" :disabled="busy" data-jvl-on-click="reload">Reload</j-button>
+        <j-button class="editor-btn" title="Close" data-jvl-on-click="close">Close</j-button>
+      </div>
+    </div>
+    <div class="editor-findbar" :hidden="!finding">
+      <j-input :id="tab.id + '-find'" class="editor-find-input" placeholder="Find" aria-label="Find" v-model="query" data-jvl-on-input="look" data-jvl-on-keydown="findKey($event)"></j-input>
+      <j-input :id="tab.id + '-replace'" class="editor-find-input" placeholder="Replace" aria-label="Replace" v-model="replacement" data-jvl-on-keydown="replaceKey($event)"></j-input>
+      <span class="editor-match">{{ found }}</span>
+      <j-button class="editor-btn" title="Prev" data-jvl-on-click="step(true)">Prev</j-button>
+      <j-button class="editor-btn" title="Next" data-jvl-on-click="step(false)">Next</j-button>
+      <j-button class="editor-btn" title="Replace" data-jvl-on-click="replaceOne">Replace</j-button>
+      <j-button class="editor-btn" title="All" data-jvl-on-click="replaceEvery">All</j-button>
+      <j-button :class="matchCase ? 'editor-btn active' : 'editor-btn'" title="Match case" :aria-pressed="matchCase ? 'true' : 'false'" data-jvl-on-click="flipCase">Aa</j-button>
+      <j-button class="editor-btn" title="Close" data-jvl-on-click="hideFind">Close</j-button>
+    </div>
+    <div class="editor-shell">
+      <pre class="editor-highlight" :id="tab.id + '-colors'" aria-hidden="true"><code><span v-for="piece in pieces" data-jv-class="piece.cls" data-jv-text="piece.text"></span></code></pre>
+      <j-textarea :id="field" class="editor-input" spellcheck="false" autocapitalize="off" autocomplete="off" :aria-label="'Editor for ' + tab.title" v-model="content" data-jvl-on-input="edited" data-jvl-on-keydown="key($event)" data-jvl-on-keyup="look" data-jvl-on-mouseup="look"></j-textarea>
+    </div>
+  </section>
+</template>
+
+<code lang="java">
+import io.javelle.plugins.nativebridge.Json;
+import one.nextera.idel.components.npm.page.PageApi;
+import one.nextera.idel.components.npm.server.ServerApi;
+import one.nextera.idel.components.npm.text.TextApi;
+
+/** A file in a tab. The server opens and saves it, under the policy and into the audit log. */
+@Component("file-editor")
+public final class FileEditor {
+  @Prop private Json tab;
+  @Prop private boolean active;
+  @State private String content = "";
+  /** The text as it is in the file. */
+  @State private String clean = "";
+  @State private String language = "";
+  @State private String progress = "";
+  @State private boolean busy = false;
+  /** Earlier texts with their selections, and which of them is shown. */
+  @State private List<Json> past = [{ "text": "", "start": 0, "end": 0 }];
+  @State private int at = 0;
+  @State private boolean finding = false;
+  @State private String query = "";
+  @State private String replacement = "";
+  @State private boolean matchCase = false;
+  @State private String found = "0/0";
+
+  @Computed private String field() { return tab.id + "-text"; }
+
+  /** The last line break makes the coloured text as tall as the field above it. */
+  @Computed private List<Json> pieces() { return [...TextApi.highlightPieces(content, language), { "text": "\n", "cls": "" }]; }
+
+  @OnMounted
+  public void begin() {
+    if (!PageApi.isDrawn(tab.id + "-panel")) { return; }
+    PageApi.whenDrawn(field(), () -> {
+      PageApi.scrollWith(tab.id + "-colors", field());
+      fill(tab.content, tab.language);
+      progress = "opened";
+      PageApi.focus(field());
+    });
+  }
+
+  /** Starts anew with the text of the file. */
+  public void fill(String text, String kind) {
+    clean = text;
+    language = kind ? kind : TextApi.languageForPath(tab.title);
+    past = [{ "text": text, "start": 0, "end": 0 }];
+    at = 0;
+    put(text, 0, 0);
+  }
+
+  public void put(String text, int start, int end) {
+    content = text;
+    PageApi.setText(field(), text, start, end);
+    check();
+  }
+
+  public void check() {
+    boolean dirty = content != clean;
+    progress = dirty ? "modified" : "saved";
+    Json own = tab;
+    if (own.dirty != dirty) {
+      own.dirty = dirty;
+      Stores.use("session").set(Stores.use("session").get());
+    }
+    look();
+  }
+
+  public void edited() {
+    List<Json> kept = [];
+    for (int index = Math.max(0, at - 118); index <= at; index++) { kept.add(past.get(index)); }
+    if (kept.get(kept.size() - 1).text != content) {
+      kept.add({ "text": content, "start": PageApi.cursor(field()), "end": PageApi.selectionEnd(field()) });
+    }
+    past = kept;
+    at = kept.size() - 1;
+    check();
+  }
+
+  public void change(String text, int start, int end) {
+    put(text, start, end);
+    edited();
+  }
+
+  /** Undo and redo. */
+  public void go(int index) {
+    if (index < 0 || index >= past.size()) { return; }
+    at = index;
+    Json then = past.get(index);
+    put(then.text, then.start, then.end);
+    PageApi.focus(field());
+  }
+
+  public void key(Object event) {
+    boolean control = event.ctrlKey || event.metaKey;
+    String key = event.key.toLowerCase();
+    int start = PageApi.cursor(field());
+    int end = PageApi.selectionEnd(field());
+    if (key == "tab") { change(content.substring(0, start) + "  " + content.substring(end), start + 2, start + 2); }
+    else if (control && key == "s" && event.shiftKey) { saveAs(); }
+    else if (control && key == "s") { save(); }
+    else if (control && (key == "f" && !event.shiftKey || key == "h")) { find(key == "h"); }
+    else if (control && key == "z") { go(event.shiftKey ? at + 1 : at - 1); }
+    else if (control && key == "y") { go(at + 1); }
+    else if (key == "escape" && finding) { hideFind(); }
+    else if (key == "escape") { close(); }
+    else { return; }
+    PageApi.hold(event);
+  }
+
+  public void close() { Composables.useEventBus("idel.close").emit({ "tab": tab.id }); }
+
+  // The file
+
+  public void say(String text) { Composables.useEventBus("idel.line").emit({ "text": text, "cls": "err" }); }
+
+  public void save() { saveTo(tab.title); }
+
+  public void saveAs() {
+    String path = PageApi.ask("Save as", tab.title);
+    if (path == null) { return; }
+    if (path.trim() == "") { say("Editor save failed: file path is required"); } else { saveTo(path.trim()); }
+  }
+
+  public void saveTo(String path) {
+    if (busy) { return; }
+    String saving = content;
+    busy = true;
+    progress = "saving";
+    ServerApi.call("POST", "/api/editor/save", { "file": path, "content": saving }, (status, reply) -> {
+      busy = false;
+      if (status != 200) {
+        progress = "save failed";
+        say("Editor save failed: " + (reply.error ? reply.error : "HTTP " + status));
+        return;
+      }
+      if (reply.record != null && reply.record.result == "success") {
+        Json own = tab;
+        own.title = path;
+        clean = saving;
+        language = TextApi.languageForPath(path);
+        check();
+      } else {
+        progress = "save blocked";
+        Composables.useEventBus("idel.outcome").emit({ "outcome": reply });
+      }
+      Composables.useEventBus("idel.logs").emit({});
+    });
+  }
+
+  public void reload() {
+    if (content != clean && !PageApi.confirm("Discard unsaved changes to " + tab.title + "?")) { return; }
+    progress = "loading";
+    ServerApi.call("POST", "/api/editor/open", { "file": tab.title }, (status, reply) -> {
+      if (status != 200) {
+        progress = "reload failed";
+        say("Editor reload failed: " + (reply.error ? reply.error : "HTTP " + status));
+        return;
+      }
+      fill(reply.content ? reply.content : "", reply.language);
+      progress = "reloaded";
+      Composables.useEventBus("idel.logs").emit({});
+    });
+  }
+
+  // Find and replace
+
+  @Computed private List<Json> matches() { return TextApi.findMatches(content, query, matchCase); }
+
+  /** Shows which match is selected, and how many there are. */
+  public void look() {
+    int count = matches().size();
+    found = count == 0 ? "0/0" : TextApi.selectedMatch(matches(), PageApi.cursor(field()), PageApi.selectionEnd(field())) + 1 + "/" + count;
+  }
+
+  public void find(boolean replacing) {
+    String chosen = content.substring(PageApi.cursor(field()), PageApi.selectionEnd(field()));
+    if (!replacing && chosen != "" && !chosen.contains("\n")) { query = chosen; }
+    finding = true;
+    look();
+    PageApi.select(tab.id + (replacing ? "-replace" : "-find"));
+  }
+
+  public void hideFind() {
+    finding = false;
+    PageApi.focus(field());
+  }
+
+  public void flipCase() {
+    matchCase = !matchCase;
+    look();
+  }
+
+  public void step(boolean backwards) {
+    int next = TextApi.nextMatch(matches(), PageApi.cursor(field()), PageApi.selectionEnd(field()), backwards);
+    if (next >= 0) { PageApi.showPart(field(), matches().get(next).start, matches().get(next).end); }
+    look();
+  }
+
+  public void replaceOne() {
+    int selected = TextApi.selectedMatch(matches(), PageApi.cursor(field()), PageApi.selectionEnd(field()));
+    if (selected >= 0) {
+      Json match = matches().get(selected);
+      change(TextApi.replaceMatches(content, [match], replacement), match.start + replacement.length(), match.start + replacement.length());
+    }
+    step(false);
+  }
+
+  public void replaceEvery() {
+    if (matches().size() > 0) { change(TextApi.replaceMatches(content, matches(), replacement), 0, 0); }
+  }
+
+  public void findKey(Object event) {
+    if (event.key == "Enter") {
+      PageApi.hold(event);
+      step(event.shiftKey);
+    }
+    if (event.key == "Escape") {
+      PageApi.hold(event);
+      hideFind();
+    }
+  }
+
+  public void replaceKey(Object event) {
+    if (event.key == "Enter") {
+      PageApi.hold(event);
+      replaceOne();
+    }
+    if (event.key == "Escape") {
+      PageApi.hold(event);
+      hideFind();
+    }
+  }
+}
+</code>

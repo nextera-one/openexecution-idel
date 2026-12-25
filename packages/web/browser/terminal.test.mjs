@@ -18,6 +18,10 @@ function check(name, options, steps) {
     try {
       await steps(terminal);
       assert.deepEqual(terminal.problems, []);
+    } catch (error) {
+      const shown = await terminal.page.locator("body").innerText().catch(() => "(page is gone)");
+      console.error(`${name}: the page showed\n${shown.slice(0, 3_000)}\n${terminal.problems.join("\n")}`);
+      throw error;
     } finally {
       await terminal.close();
     }
@@ -56,15 +60,17 @@ describe("web terminal", { concurrency: 4 }, () => {
   }
 
   check("completes, shows risk while typing, and recalls history", {}, async ({ page, run, input, results }) => {
-    await input.pressSequentially("create.fi");
-    await visible(page.locator("#completions li", { hasText: "create.file" }).first());
+    // Tab right after typing waits for the list of the whole word, whatever is shown until then.
+    await input.pressSequentially("create.");
+    await visible(page.locator("#completions li", { hasText: "create.archive" }));
+    await input.pressSequentially("fi");
     await input.press("Tab");
-    assert.equal(await input.inputValue(), "create.file ");
+    await page.waitForFunction(() => document.getElementById("input").value === "create.file ");
     await visible(page.locator("#completions li", { hasText: "name=" }));
     await input.pressSequentially("na");
     await visible(page.locator("#completions li", { hasText: "name=" }));
     await input.press("Tab");
-    assert.equal(await input.inputValue(), "create.file name=");
+    await page.waitForFunction(() => document.getElementById("input").value === "create.file name=");
     await input.fill("remove.folder name=dist");
     await page.waitForFunction(() => /high/i.test(document.getElementById("risk-indicator").textContent));
     await input.fill("");
@@ -226,6 +232,80 @@ describe("web terminal", { concurrency: 4 }, () => {
     assert.equal(await readFile(join(cwd, "note.txt"), "utf8"), "after\n");
   });
 
+  check("finds, replaces and undoes in the editor", { files: { "note.txt": "one two\nOne three\n" } }, async ({ page, run }) => {
+    await run("open.editor file=note.txt");
+    const editor = page.locator("textarea:not(#input):visible").first();
+    await editor.press("ControlOrMeta+f");
+    await page.keyboard.type("one");
+    await page.waitForFunction(() => document.querySelector(".editor-match").textContent === "0/2");
+    await page.keyboard.press("Enter");
+    await page.waitForFunction(() => document.querySelector(".editor-match").textContent === "1/2");
+    assert.equal(await editor.evaluate((field) => field.value.slice(field.selectionStart, field.selectionEnd)), "one");
+    await page.getByRole("textbox", { name: "Replace" }).fill("1");
+    await page.getByRole("button", { name: "All", exact: true }).click();
+    assert.equal(await editor.inputValue(), "1 two\n1 three\n");
+    await page.getByRole("button", { name: "Undo", exact: true }).click();
+    assert.equal(await editor.inputValue(), "one two\nOne three\n");
+    await page.getByRole("button", { name: "Redo", exact: true }).click();
+    assert.equal(await editor.inputValue(), "1 two\n1 three\n");
+  });
+
+  check("asks before unsaved work would be lost", { files: { "note.txt": "before\n" } }, async ({ page, run, input }) => {
+    await run("open.editor file=note.txt");
+    const editor = page.locator("textarea:not(#input):visible").first();
+    await editor.fill("after\n");
+    await page.keyboard.press("F5");
+    await visible(page.locator("#page-reload-dialog"));
+    await page.keyboard.press("Escape");
+    await hidden(page.locator("#page-reload-dialog"));
+    assert.equal(await editor.inputValue(), "after\n");
+    const questions = [];
+    const answer = (yes) => page.once("dialog", async (dialog) => {
+      questions.push(dialog.message());
+      await (yes ? dialog.accept() : dialog.dismiss());
+    });
+    answer(false);
+    await page.getByRole("button", { name: "Close note.txt" }).click();
+    assert.equal(await editor.inputValue(), "after\n");
+    answer(true);
+    await page.getByRole("button", { name: "Close note.txt" }).click();
+    await visible(input);
+    assert.deepEqual(questions, ["Close note.txt without saving?", "Close note.txt without saving?"]);
+  });
+
+  check("saves the terminal as an image", {}, async ({ page, run, results }) => {
+    await run("show.path");
+    await results.waitFor();
+    const echoed = page.locator(".line.cmd").last();
+    await echoed.hover();
+    await echoed.getByRole("button", { name: "Shot", exact: true }).click();
+    await visible(page.locator("#screenshot-dialog"));
+    const [image] = await Promise.all([page.waitForEvent("download"), page.click("#screenshot-download")]);
+    assert.match(image.suggestedFilename(), /^idel-visible-.*\.png$/);
+    const bytes = await readFile(await image.path());
+    assert.equal(bytes.subarray(1, 4).toString(), "PNG");
+    assert.ok(bytes.length > 2_000, `image of only ${bytes.length} bytes`);
+  });
+
+  check("keeps the clipboard out when told to", { context: { permissions: ["clipboard-read", "clipboard-write"] } }, async ({ page, input }) => {
+    await page.evaluate(() => navigator.clipboard.writeText("show.path"));
+    await input.press("ControlOrMeta+v");
+    assert.equal(await input.inputValue(), "show.path");
+    await page.evaluate(() => localStorage.setItem("idel.blockPaste", "true"));
+    await page.reload();
+    await page.waitForFunction(() => document.body.classList.contains("paste-blocked"));
+    await input.press("ControlOrMeta+v");
+    await visible(page.getByText("Paste is blocked by Preferences.").first());
+    assert.equal(await input.inputValue(), "");
+  });
+
+  check("explains commands that lack a value", {}, async ({ page, run }) => {
+    for (const [command, reply] of [["learn.cli", "Usage: learn <cli>"], ["ask.ai", "Usage: ask.ai"], ["open.editor", "open.editor requires"], ["run.workflow name=gone", "No workflow named gone."]]) {
+      await run(command);
+      await visible(page.locator(".line.err", { hasText: reply }));
+    }
+  });
+
   check("fits a phone", { context: { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true } }, async ({ page, run, results, input }) => {
     await run("show.path");
     await results.waitFor();
@@ -302,6 +382,8 @@ describe("Ask AI", { concurrency: 4 }, () => {
 });
 
 describe("native shell", { skip: process.platform === "win32" && "needs a POSIX shell" }, () => {
+  const showing = (page, text) => page.waitForFunction((wanted) => document.querySelector(".term-output:not([hidden]) .xterm-rows")?.textContent.includes(wanted), text);
+
   check("runs in a tab when enabled", { native: true }, async ({ page }) => {
     await page.click("#new-native-terminal");
     const screen = page.locator(".xterm-screen");
@@ -309,5 +391,54 @@ describe("native shell", { skip: process.platform === "win32" && "needs a POSIX 
     await screen.click();
     await page.keyboard.type("echo $((40+2))\n");
     await page.waitForFunction(() => document.querySelector(".xterm-rows")?.textContent.includes("$((40+2))42"));
+  });
+
+  check("asks before a paste could run something", { native: true }, async ({ page }) => {
+    await page.click("#new-native-terminal");
+    await page.locator(".native-status-pill.running").waitFor();
+    // The key for pasting differs by system, and xterm.js sends Ctrl+V to the shell.
+    const paste = (pasted) => page.locator(".xterm-helper-textarea").evaluate((field, text) => {
+      const clipboardData = new DataTransfer();
+      clipboardData.setData("text/plain", text);
+      field.dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }));
+    }, pasted);
+    for (const choice of ["cancel", "run"]) {
+      await paste("echo $((20+1))\necho $((20+2))\n");
+      await page.waitForFunction(() => document.getElementById("paste-confirm-preview")?.textContent.startsWith("echo $((20+1))\necho"));
+      assert.ok(!(await page.locator(".xterm-rows").textContent()).includes("echo"));
+      await page.click(`#paste-confirm-${choice}`);
+      await hidden(page.locator("#paste-confirm-dialog"));
+    }
+    await page.keyboard.press("Enter");
+    await showing(page, "22");
+    await paste("echo $((30+3))");
+    await page.keyboard.press("Enter");
+    await showing(page, "$((30+3))33");
+    assert.equal(await page.locator("#paste-confirm-dialog:visible").count(), 0);
+  });
+
+  check("restarts, lists and ends shells", { native: true }, async ({ page }) => {
+    await page.click("#new-native-terminal");
+    const facts = page.locator(".native-toolbar-meta");
+    const running = page.locator(".native-status-pill.running");
+    await running.waitFor();
+    const first = /pid \d+/.exec(await facts.textContent())[0];
+    await page.getByRole("button", { name: "Restart", exact: true }).click();
+    await page.waitForFunction((old) => {
+      const now = document.querySelector(".native-toolbar-meta").textContent;
+      return now.includes("pid") && !now.includes(old);
+    }, first);
+    await running.waitFor();
+    await page.getByRole("button", { name: "Sessions", exact: true }).click();
+    const listed = page.locator("#native-sessions-list > *");
+    await visible(listed.filter({ hasText: "open tab" }));
+    assert.equal(await listed.count(), 1);
+    await listed.getByRole("button", { name: "Close", exact: true }).click();
+    await visible(page.locator("#native-sessions-empty", { hasText: "No running" }));
+    await page.keyboard.press("Escape");
+    await page.locator(".native-status-pill.exited").waitFor();
+    await page.locator(".tab-close").last().click();
+    await visible(page.locator("#input"));
+    assert.equal(await page.getByRole("tab").count(), 1);
   });
 });

@@ -12,41 +12,67 @@ import {
   readServerEvents,
 } from "@openexecution/web/public/api-client.js";
 import { applyTerminalEffect } from "@openexecution/web/public/terminal/effects.js";
+import { openShellScreen } from "@openexecution/web/public/terminal/shell-screen.js";
+import { copyImage, downloadImage, drawTextImage, linesOfTerminal } from "@openexecution/web/public/terminal/text-image.js";
 import * as approvalRules from "@openexecution/web/public/text/approval-rules.js";
 import * as askContext from "@openexecution/web/public/text/ask-context.js";
 import * as commandLine from "@openexecution/web/public/text/command-line.js";
 import * as dictionary from "@openexecution/web/public/text/dictionary.js";
+import * as find from "@openexecution/web/public/text/find.js";
 import * as highlight from "@openexecution/web/public/text/highlight.js";
 import { markdownBlocks } from "@openexecution/web/public/text/markdown.js";
+import * as paste from "@openexecution/web/public/text/paste.js";
 import * as platform from "@openexecution/web/public/text/platform.js";
 import * as providers from "@openexecution/web/public/text/providers.js";
+import * as redact from "@openexecution/web/public/text/redact.js";
 import * as search from "@openexecution/web/public/text/search.js";
 import * as workflows from "@openexecution/web/public/text/workflows.js";
+import { FitAddon } from "@xterm/addon-fit";
+import { Terminal } from "@xterm/xterm";
 
 globalThis.TextApi = {
-  ...approvalRules, ...askContext, ...commandLine, ...dictionary, ...highlight, ...platform, ...providers, ...search, ...workflows, markdownBlocks,
+  ...approvalRules, ...askContext, ...commandLine, ...dictionary, ...find, ...highlight, ...paste, ...platform, ...providers, ...redact, ...search,
+  ...workflows, markdownBlocks,
 };
 
-const byId = (id) => document.getElementById(id);
-/** After the redraw that follows every Java method. */
-const later = (action) => requestAnimationFrame(action);
+/** Javelle leaves an id that Java computes on the element around a field. */
+const byId = (id) => {
+  const found = document.getElementById(id);
+  return found?.matches(".j-field") ? found.querySelector("input, textarea, select") : found;
+};
+/** After the redraw that follows every Java method, but before the next key. */
+const later = queueMicrotask;
+/** Whether an element may take the focus: one outside an open dialog may not. */
+const reachable = (element) => {
+  const dialog = document.querySelector("j-dialog");
+  return element && (!dialog || dialog.contains(element));
+};
 
 globalThis.PageApi = {
   hold: (event) => event.preventDefault(),
   /** Keys pressed anywhere, before the element that has the focus gets them. */
   onKey: (then) => addEventListener("keydown", then, { capture: true }),
-  onLeave: (ask) => addEventListener("beforeunload", (event) => ask() && event.preventDefault()),
+  onLeave: (then) => addEventListener("beforeunload", then),
+  onClipboard(then) {
+    for (const type of ["copy", "paste"]) addEventListener(type, then, { capture: true });
+  },
+  /** Whether an event happened within an element that the selector describes. */
+  isIn: (event, selector) => Boolean((event.target instanceof Element ? event.target : event.target?.parentElement)?.closest(selector)),
   /** Dress the page in these classes. Those of the framework stay. */
   look(names, effect) {
     const own = [...document.body.classList].filter((name) => /^jv?-/.test(name));
     document.body.className = ["terminal-page", names, ...own].join(" ");
     applyTerminalEffect(effect);
+    later(() => screens.forEach((screen) => screen.restyle()));
   },
-  /** Never takes the focus out of an open dialog. */
-  focus: (id) => later(() => {
-    const dialog = document.querySelector("j-dialog");
-    if (!dialog || dialog.contains(byId(id))) byId(id)?.focus();
-  }),
+  /** Javelle 1.0.3 starts a part again, outside the page, when its tab closes. */
+  isDrawn: (id) => byId(id) !== null,
+  /** Calls back once a field of a new part has been drawn. */
+  whenDrawn(id, then) {
+    if (byId(id)) then();
+    else requestAnimationFrame(() => globalThis.PageApi.whenDrawn(id, then));
+  },
+  focus: (id) => later(() => reachable(byId(id)) && byId(id).focus()),
   select: (id) => later(() => { byId(id)?.focus(); byId(id)?.select(); }),
   /** Keep the end of a list in view as it grows. */
   followEnd(id) {
@@ -66,10 +92,21 @@ globalThis.PageApi = {
   /** Whether the cursor of a field stands after its last character, and nothing is selected. */
   atEnd: (id) => document.activeElement === byId(id) && byId(id).selectionStart === byId(id).value.length,
   cursor: (id) => byId(id).selectionStart,
-  setText(id, value, cursor = value.length) {
+  selectionEnd: (id) => byId(id).selectionEnd,
+  setText(id, value, start = value.length, end = start) {
     byId(id).value = value;
-    byId(id).setSelectionRange(cursor, cursor);
+    byId(id).setSelectionRange(start, end);
   },
+  /** Select a part of a long text and bring its line to the middle. */
+  showPart(id, start, end) {
+    const field = byId(id);
+    field.focus();
+    field.setSelectionRange(start, end);
+    const row = field.value.slice(0, start).split("\n").length - 1;
+    field.scrollTop = Math.max(0, row * (Number.parseFloat(getComputedStyle(field).lineHeight) || 20) - field.clientHeight / 2);
+  },
+  /** Keep one element scrolled to the same place as another. */
+  scrollWith: (id, leader) => byId(leader).addEventListener("scroll", () => byId(id).scrollTo(byId(leader).scrollLeft, byId(leader).scrollTop)),
   /** Make a field as tall as its text, up to `max` pixels. */
   fitHeight(id, max) {
     const { style, value } = byId(id);
@@ -81,7 +118,45 @@ globalThis.PageApi = {
   isWider: (id, other, margin) => byId(id).offsetWidth > byId(other).clientWidth - margin,
   isNarrow: () => innerWidth <= 520,
   confirm: (question) => confirm(question),
+  /** The answer, or null if there is none. */
+  ask: (question, suggestion) => prompt(question, suggestion),
   copy: (text, then) => navigator.clipboard.writeText(text).then(() => then(true), () => then(false)),
+};
+
+/** The screens of the native shells, by the id of their tab. */
+const screens = new Map();
+
+globalThis.ShellApi = {
+  open: (tab, host, onData, onPaste, onResize) => screens.set(tab, openShellScreen(byId(host), { Terminal, FitAddon, onData, onPaste, onResize })),
+  notice: (tab, text) => screens.get(tab)?.notice(text),
+  paste: (tab, text) => screens.get(tab)?.paste(text),
+  focus: (tab) => later(() => reachable(byId(tab)) && screens.get(tab)?.focus()),
+  size: (tab) => screens.get(tab).size(),
+  /** What is selected, or else what is in view. */
+  text: (tab) => screens.get(tab).selection().trim() ? screens.get(tab).selection() : screens.get(tab).text("visible"),
+  /** Show what a shell prints. Its other events go to onEvent, as those of ServerApi.stream do. */
+  follow: (tab, path, onEvent) => globalThis.ServerApi.stream(path, null, (event, data) => {
+    if (event === "data") screens.get(tab)?.write(data.data);
+    else onEvent(event, data);
+  }),
+  close(tab) {
+    screens.get(tab)?.dispose();
+    screens.delete(tab);
+  },
+};
+
+globalThis.ImageApi = {
+  /** The text of a tab: scope "visible" or "full". */
+  textOf: (tab, scope) => screens.get(tab)?.text(scope) ?? linesOfTerminal(byId(`${tab}-panel`), scope),
+  save: (tab, text, scope) => downloadImage(drawTextImage(byId(`${tab}-panel`), text, scope), scope),
+  /** Saves the image instead where it cannot be copied: then(false). */
+  copy(tab, text, scope, then) {
+    const canvas = drawTextImage(byId(`${tab}-panel`), text, scope);
+    copyImage(canvas).then(() => then(true), () => {
+      downloadImage(canvas, scope);
+      then(false);
+    });
+  },
 };
 
 /** What the desktop app adds to the page. */
@@ -117,10 +192,10 @@ globalThis.ServerApi = {
     }
     then(status, data);
   },
-  /** Calls onEvent(name, data) for each event of the reply, then once with "closed". */
+  /** Calls onEvent(name, data) for each event of the reply, then once with "closed". No body makes it a GET. */
   async stream(path, body, onEvent) {
     try {
-      const reply = await send("POST", path, body);
+      const reply = await send(body ? "POST" : "GET", path, body);
       if (reply.ok) await readServerEvents(reply.body, onEvent);
       else onEvent("error", { error: `HTTP ${reply.status}: ${await reply.text()}` });
     } catch (error) {

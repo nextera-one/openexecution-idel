@@ -5,6 +5,7 @@ import { $ } from "./dom.js";
 import { redactSecrets } from "../text/redact.js";
 import { nativeTerminalBufferText } from "./native-terminal.js";
 import { activeOutput, tabForOutput } from "./tabs.js";
+import { copyImage, downloadImage, drawTextImage, linesOfTerminal } from "./text-image.js";
 
 const screenshotDialog = $("screenshot-dialog");
 const screenshotClose = $("screenshot-close");
@@ -60,7 +61,7 @@ async function exportScreenshot(action) {
     return;
   }
   const redacted = screenshotRedact?.checked ? redactSecrets(text, screenshotRedactText?.value) : text;
-  const canvas = renderTextScreenshot(output, redacted, screenshotScope);
+  const canvas = drawTextImage(output, redacted, screenshotScope);
   if (action === "copy") {
     if (clipboardCopyBlocked()) {
       flashButton(screenshotCopy, "Blocked");
@@ -68,146 +69,21 @@ async function exportScreenshot(action) {
       return;
     }
     try {
-      await copyCanvasPng(canvas);
+      await copyImage(canvas);
       flashButton(screenshotCopy, "Copied");
       return;
     } catch {
-      downloadCanvasPng(canvas);
+      downloadImage(canvas, screenshotScope);
       flashButton(screenshotCopy, "Saved");
       return;
     }
   }
-  downloadCanvasPng(canvas);
+  downloadImage(canvas, screenshotScope);
   flashButton(screenshotDownload, "Saved");
 }
 
 function screenshotText(output, scope) {
   const tab = tabForOutput(output);
   if (tab?.type === "native" && tab.native?.terminal) return nativeTerminalBufferText(tab, scope);
-  const lineEls = terminalLineElements(output, scope);
-  return lineEls.map(textFromTerminalLine).filter(Boolean).join("\n");
-}
-
-function terminalLineElements(output, scope) {
-  const children = Array.from(output?.children ?? []).filter((node) => node.classList?.contains("line"));
-  if (scope !== "visible") return children;
-  const viewport = output.getBoundingClientRect();
-  return children.filter((node) => {
-    const rect = node.getBoundingClientRect();
-    return rect.bottom >= viewport.top && rect.top <= viewport.bottom;
-  });
-}
-
-function textFromTerminalLine(node) {
-  const directBody = node.querySelector(":scope > .line-body");
-  if (directBody) return directBody.textContent.trimEnd();
-  const childLines = Array.from(node.children).filter((child) => child.classList?.contains("line"));
-  if (childLines.length) return childLines.map(textFromTerminalLine).filter(Boolean).join("\n");
-  const clone = node.cloneNode(true);
-  for (const action of clone.querySelectorAll(".line-actions")) action.remove();
-  return clone.textContent.trimEnd();
-}
-
-function renderTextScreenshot(output, text, scope) {
-  const outputStyle = getComputedStyle(output);
-  const bodyStyle = getComputedStyle(document.body);
-  const fontSize = Number.parseFloat(outputStyle.fontSize) || 14;
-  const lineHeight = Number.parseFloat(outputStyle.lineHeight) || fontSize * 1.55;
-  const padding = 18;
-  const width = Math.max(340, Math.min(output.clientWidth || 900, 1400));
-  const canvas = document.createElement("canvas");
-  const ctx = canvas.getContext("2d");
-  const font = `${fontSize}px ${outputStyle.fontFamily || "monospace"}`;
-  ctx.font = font;
-  const wrapped = wrapScreenshotText(ctx, text, width - padding * 2);
-  const maxRows = Math.max(1, Math.floor((24000 - padding * 2) / lineHeight));
-  const rows = wrapped.length > maxRows
-    ? wrapped.slice(0, maxRows - 1).concat(`[${scope} screenshot truncated]`)
-    : wrapped;
-  const height = Math.ceil(padding * 2 + rows.length * lineHeight);
-  const ratio = height > 14000 ? 1 : Math.min(window.devicePixelRatio || 1, 2);
-  canvas.width = Math.ceil(width * ratio);
-  canvas.height = Math.ceil(height * ratio);
-  canvas.style.width = `${width}px`;
-  canvas.style.height = `${height}px`;
-  ctx.scale(ratio, ratio);
-  ctx.fillStyle = outputStyle.backgroundColor && outputStyle.backgroundColor !== "rgba(0, 0, 0, 0)"
-    ? outputStyle.backgroundColor
-    : bodyStyle.backgroundColor || "#0b0e14";
-  ctx.fillRect(0, 0, width, height);
-  ctx.font = font;
-  ctx.textBaseline = "top";
-  ctx.fillStyle = outputStyle.color || bodyStyle.color || "#d7dce5";
-  rows.forEach((row, index) => {
-    ctx.fillText(row || " ", padding, padding + index * lineHeight);
-  });
-  return canvas;
-}
-
-function wrapScreenshotText(ctx, text, maxWidth) {
-  const rows = [];
-  for (const rawLine of String(text).split("\n")) {
-    if (!rawLine) {
-      rows.push("");
-      continue;
-    }
-    let line = "";
-    for (const chunk of rawLine.split(/(\s+)/)) {
-      const candidate = line + chunk;
-      if (ctx.measureText(candidate).width <= maxWidth) {
-        line = candidate;
-        continue;
-      }
-      if (line) rows.push(line.trimEnd());
-      line = "";
-      if (ctx.measureText(chunk).width <= maxWidth) {
-        line = chunk.trimStart();
-        continue;
-      }
-      const parts = splitLongScreenshotChunk(ctx, chunk, maxWidth);
-      rows.push(...parts.slice(0, -1));
-      line = parts.at(-1) ?? "";
-    }
-    rows.push(line.trimEnd());
-  }
-  return rows;
-}
-
-function splitLongScreenshotChunk(ctx, chunk, maxWidth) {
-  const parts = [];
-  let line = "";
-  for (const ch of chunk) {
-    if (ctx.measureText(line + ch).width <= maxWidth) {
-      line += ch;
-      continue;
-    }
-    if (line) parts.push(line);
-    line = ch;
-  }
-  if (line) parts.push(line);
-  return parts;
-}
-
-async function copyCanvasPng(canvas) {
-  if (clipboardCopyBlocked()) throw new Error("copy blocked");
-  if (!navigator.clipboard?.write || typeof ClipboardItem === "undefined") {
-    throw new Error("image clipboard unavailable");
-  }
-  const blob = await canvasToBlob(canvas);
-  await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
-}
-
-function canvasToBlob(canvas) {
-  return new Promise((resolve, reject) => {
-    canvas.toBlob((blob) => blob ? resolve(blob) : reject(new Error("png export failed")), "image/png");
-  });
-}
-
-function downloadCanvasPng(canvas) {
-  const a = document.createElement("a");
-  a.href = canvas.toDataURL("image/png");
-  a.download = `idel-${screenshotScope}-${new Date().toISOString().replace(/[:.]/g, "-")}.png`;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
+  return linesOfTerminal(output, scope);
 }

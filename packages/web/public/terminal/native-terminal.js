@@ -4,16 +4,12 @@ import { appendNativeOutput, defaultAnsiState } from "./ansi.js";
 import { apiFetch } from "./api.js";
 import {
   clipboardCopyBlocked,
-  clipboardPasteBlocked,
   flashButton,
-  isLikelyNativePasteData,
-  openPasteConfirmDialog,
   queueNativePaste,
-  shouldConfirmNativePaste,
   showClipboardBlocked,
   writeClipboardText,
 } from "./clipboard.js";
-import { form, input } from "./dom.js";
+import { form } from "./dom.js";
 import { focusActiveInput, syncCommandArea } from "./input.js";
 import {
   nativeTabForSession,
@@ -22,6 +18,7 @@ import {
 } from "./native-sessions.js";
 import { line, paneLine } from "./output.js";
 import { openScreenshotDialog } from "./screenshot.js";
+import { openShellScreen } from "./shell-screen.js";
 import { shared } from "./state.js";
 import { activeTab, closeTab, renderTabs, switchTab, tabs } from "./tabs.js";
 
@@ -82,15 +79,11 @@ function createNativeState(number) {
     flushTimer: 0,
     writeChain: Promise.resolve(),
     terminal: null,
-    fitAddon: null,
-    resizeObserver: null,
-    resizeDisposable: null,
     resizeTimer: 0,
     cols: 80,
     rows: 24,
     sentCols: 0,
     sentRows: 0,
-    dataDisposable: null,
     streamBody: null,
     ansi: defaultAnsiState(),
     closed: false,
@@ -223,8 +216,8 @@ export async function copyNativeTerminal(tab, button) {
 }
 
 function nativeTerminalCopyText(tab) {
-  const selected = tab?.native?.terminal?.getSelection?.();
-  if (String(selected ?? "").trim()) return selected;
+  const selected = tab?.native?.terminal?.selection() ?? "";
+  if (selected.trim()) return selected;
   return nativeTerminalBufferText(tab, "visible");
 }
 
@@ -269,23 +262,7 @@ export async function sendNativeSignal(tab, signal, button) {
 }
 
 export function nativeTerminalBufferText(tab, scope = "visible") {
-  const term = tab?.native?.terminal;
-  const buffer = term?.buffer?.active;
-  if (!term || !buffer || typeof buffer.getLine !== "function") {
-    return textFromNativeFallback(tab?.pane);
-  }
-  const rows = [];
-  const start = scope === "visible" ? Math.max(0, Number(buffer.viewportY) || 0) : 0;
-  const visibleRows = Math.max(1, Number(term.rows) || 24);
-  const end = scope === "visible"
-    ? Math.min(Number(buffer.length) || 0, start + visibleRows)
-    : Number(buffer.length) || 0;
-  for (let index = start; index < end; index++) {
-    const line = buffer.getLine(index);
-    if (!line) continue;
-    rows.push(line.translateToString?.(true) ?? "");
-  }
-  return rows.join("\n").replace(/[ \t\n]+$/g, "");
+  return tab?.native?.terminal ? tab.native.terminal.text(scope) : textFromNativeFallback(tab?.pane);
 }
 
 function textFromNativeFallback(output) {
@@ -295,132 +272,37 @@ function textFromNativeFallback(output) {
     .join("\n");
 }
 
-function xtermGlobals() {
-  const TerminalCtor = globalThis.Terminal;
-  const FitAddonCtor = globalThis.FitAddon?.FitAddon;
-  return { TerminalCtor, FitAddonCtor };
-}
-
 function mountNativeTerminal(tab) {
-  const { TerminalCtor, FitAddonCtor } = xtermGlobals();
-  if (!TerminalCtor || !FitAddonCtor || tab.native.terminal) return;
+  const { Terminal, FitAddon } = globalThis;
+  if (!Terminal || !FitAddon || tab.native.terminal) return;
 
   const host = document.createElement("div");
   host.className = "native-xterm";
   tab.pane.appendChild(host);
-
-  const term = new TerminalCtor({
-    cols: 80,
-    rows: 24,
-    cursorBlink: true,
-    convertEol: false,
-    disableStdin: false,
-    fontFamily: getComputedStyle(document.body).getPropertyValue("--mono").trim() || "monospace",
-    fontSize: xtermFontSize(),
-    scrollback: 5000,
-    screenReaderMode: true,
-    theme: xtermTheme(),
+  tab.native.terminal = openShellScreen(host, {
+    Terminal,
+    FitAddon: FitAddon.FitAddon,
+    onPaste: (text) => queueNativePaste(tab, text),
+    onData: (data) => queueNativeInput(tab, data, true),
+    onResize: (cols, rows) => queueNativeResize(tab, cols, rows),
   });
-  const fitAddon = new FitAddonCtor();
-  term.loadAddon(fitAddon);
-  term.open(host);
-  host.addEventListener("paste", (e) => {
-    const text = e.clipboardData?.getData("text") ?? "";
-    if (!text) return;
-    e.preventDefault();
-    queueNativePaste(tab, text);
-  }, { capture: true });
-  tab.native.terminal = term;
-  tab.native.fitAddon = fitAddon;
-  tab.native.dataDisposable = term.onData((data) => {
-    if (clipboardPasteBlocked() && isLikelyNativePasteData(data)) {
-      showClipboardBlocked("Paste");
-      return;
-    }
-    if (isLikelyNativePasteData(data) && shouldConfirmNativePaste(data)) {
-      openPasteConfirmDialog(tab, data);
-      return;
-    }
-    queueNativeInput(tab, data, true);
-  });
-  tab.native.resizeDisposable = term.onResize(({ cols, rows }) => queueNativeResize(tab, cols, rows));
-  if (typeof ResizeObserver === "function") {
-    tab.native.resizeObserver = new ResizeObserver(() => fitNativeTerminal(tab));
-    tab.native.resizeObserver.observe(tab.pane);
-  }
-  fitNativeTerminal(tab);
   if (activeTab()?.id === tab.id) syncCommandArea();
 }
 
 export function nativeNotice(tab, text) {
   if (tab.native?.terminal) {
-    tab.native.terminal.writeln(`\x1b[2m${text}\x1b[0m`);
+    tab.native.terminal.notice(text);
     return;
   }
   paneLine(tab, text, "muted");
 }
 
 export function fitNativeTerminal(tab) {
-  if (tab?.type !== "native" || tab.pane.hidden || !tab.native?.fitAddon) return;
-  try {
-    tab.native.fitAddon.fit();
-    const size = nativeTerminalSize(tab);
-    queueNativeResize(tab, size.cols, size.rows);
-  } catch {
-    /* xterm may not have measurable dimensions while a tab is hidden */
-  }
+  tab?.native?.terminal?.fit();
 }
 
 export function updateNativeTerminalAppearance() {
-  for (const tab of tabs) {
-    if (tab.type !== "native" || !tab.native?.terminal) continue;
-    tab.native.terminal.options.theme = xtermTheme();
-    tab.native.terminal.options.fontSize = xtermFontSize();
-    fitNativeTerminal(tab);
-  }
-}
-
-function xtermTheme() {
-  const css = getComputedStyle(document.body);
-  return {
-    background: css.getPropertyValue("--bg").trim() || "#0b0e14",
-    foreground: css.getPropertyValue("--fg").trim() || "#d7dce5",
-    cursor: css.getPropertyValue("--accent").trim() || "#5cc8ff",
-    cursorAccent: css.getPropertyValue("--bg").trim() || "#0b0e14",
-    selectionBackground: colorMix(css.getPropertyValue("--accent").trim() || "#5cc8ff", 0.32),
-    black: "#1f2937",
-    red: "#ef4444",
-    green: "#22c55e",
-    yellow: "#eab308",
-    blue: "#3b82f6",
-    magenta: "#d946ef",
-    cyan: "#06b6d4",
-    white: "#e5e7eb",
-    brightBlack: "#6b7280",
-    brightRed: "#f87171",
-    brightGreen: "#4ade80",
-    brightYellow: "#facc15",
-    brightBlue: "#60a5fa",
-    brightMagenta: "#e879f9",
-    brightCyan: "#22d3ee",
-    brightWhite: "#f9fafb",
-  };
-}
-
-function colorMix(color, alpha) {
-  const value = color.trim();
-  if (/^#[0-9a-f]{6}$/i.test(value)) {
-    const r = Number.parseInt(value.slice(1, 3), 16);
-    const g = Number.parseInt(value.slice(3, 5), 16);
-    const b = Number.parseInt(value.slice(5, 7), 16);
-    return `rgba(${r}, ${g}, ${b}, ${alpha})`;
-  }
-  return value;
-}
-
-function xtermFontSize() {
-  const px = Number.parseFloat(getComputedStyle(input).fontSize);
-  return Number.isFinite(px) ? px : 14;
+  for (const tab of tabs) tab.native?.terminal?.restyle();
 }
 
 async function startNativeTerminal(tab) {
@@ -591,6 +473,11 @@ function dispatchNativeSseBlock(tab, generation, block) {
   return false;
 }
 
+export function pasteIntoNative(tab, text) {
+  if (tab.native.terminal) tab.native.terminal.paste(text);
+  else queueNativeInput(tab, text, true);
+}
+
 export function queueNativeInput(tab, data, immediate = false) {
   if (!tab?.native?.id || tab.native.closed || tab.native.stopping || tab.native.streamDisconnected) return;
   tab.native.inputBuffer += data;
@@ -607,10 +494,10 @@ export function queueNativeInput(tab, data, immediate = false) {
 }
 
 function nativeTerminalSize(tab) {
-  const term = tab?.native?.terminal;
+  const size = tab?.native?.terminal?.size() ?? tab?.native;
   return {
-    cols: Math.max(2, Math.min(1000, Math.floor(Number(term?.cols || tab?.native?.cols || 80)))),
-    rows: Math.max(1, Math.min(1000, Math.floor(Number(term?.rows || tab?.native?.rows || 24)))),
+    cols: Math.max(2, Math.min(1000, Math.floor(Number(size?.cols || 80)))),
+    rows: Math.max(1, Math.min(1000, Math.floor(Number(size?.rows || 24)))),
   };
 }
 
@@ -686,7 +573,7 @@ export async function shutdownNativeSession(tab, options = {}) {
   if (!tab?.native) return false;
   const requestServer = options.requestServer !== false;
   const dispose = options.dispose !== false;
-  const sessionId = tab.native.id;
+  const sessionId = tab.native.closed ? "" : tab.native.id;
   const generation = tab.native.generation;
   tab.native.stopping = true;
   tab.native.closed = true;
@@ -698,10 +585,7 @@ export async function shutdownNativeSession(tab, options = {}) {
   tab.native.resizeTimer = 0;
   tab.native.inputBuffer = "";
   if (dispose) {
-    tab.native.dataDisposable?.dispose?.();
-    tab.native.resizeDisposable?.dispose?.();
-    tab.native.resizeObserver?.disconnect?.();
-    tab.native.terminal?.dispose?.();
+    tab.native.terminal?.dispose();
   }
   if (requestServer && sessionId) {
     await apiFetch(`/api/native/${encodeURIComponent(sessionId)}/close`, { method: "POST" }).catch(() => undefined);

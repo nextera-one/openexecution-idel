@@ -69,7 +69,19 @@ public final class MainLayout {
     restore();
     Composables.useEventBus("idel.set").on(event -> { change(event.name, event.value); });
     Composables.useEventBus("idel.registry").on(event -> { load(event.again); });
+    PageApi.onClipboard(event -> { guard(event); });
     apply();
+  }
+
+  /** Keeps to the settings that block copying from the terminal and pasting into it. */
+  public void guard(Object event) {
+    Json now = Stores.use("settings").get();
+    boolean blocked = event.type == "copy"
+        ? now.blockCopy && PageApi.isIn(event, ".term-output, .workspace-tabs, .line-actions")
+        : now.blockPaste && PageApi.isIn(event, "#input");
+    if (!blocked) { return; }
+    PageApi.hold(event);
+    Composables.useEventBus("idel.line").emit({ "text": (event.type == "copy" ? "Copy" : "Paste") + " is blocked by Preferences.", "cls": "muted" });
   }
 
   /** Takes over what was saved, as far as it is still a choice. */

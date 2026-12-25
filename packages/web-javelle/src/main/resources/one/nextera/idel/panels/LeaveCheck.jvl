@@ -1,0 +1,70 @@
+<template>
+  <div data-jv-component="leave-check" class="panel-slot">
+    <j-dialog v-if="open" id="page-reload-dialog" class="panel-cover" role="dialog" aria-modal="true" aria-labelledby="page-reload-title" aria-describedby="page-reload-copy" data-jvl-on-dismiss="close">
+      <j-dialog-panel class="page-reload-dialog">
+        <div class="preferences-panel">
+          <div class="preferences-head">
+            <div>
+              <h2 id="page-reload-title">Reload IDEL?</h2>
+              <p>Session state</p>
+            </div>
+            <j-button class="icon-btn" title="Stay" aria-label="Stay on this page" data-jvl-on-click="close">x</j-button>
+          </div>
+          <section class="page-reload-body" id="page-reload-copy">
+            <p>Current terminal output, running commands, and unsaved editor changes may be lost.</p>
+          </section>
+          <div class="page-reload-actions">
+            <j-button class="editor-btn" id="page-reload-stay" data-jvl-on-click="close">Stay</j-button>
+            <j-button class="editor-btn page-reload-confirm" id="page-reload-confirm" data-jvl-on-click="reload">Reload</j-button>
+          </div>
+        </div>
+      </j-dialog-panel>
+    </j-dialog>
+  </div>
+</template>
+
+<code lang="java">
+import io.javelle.plugins.nativebridge.Json;
+import one.nextera.idel.components.npm.page.PageApi;
+
+/** Asks before a reload or a closed window would lose work. */
+@Component("leave-check")
+public final class LeaveCheck {
+  @State private boolean open = false;
+  @State private boolean agreed = false;
+
+  @Computed private boolean atRisk() {
+    Json session = Stores.use("session").get();
+    if (session.running || session.aiBusy || session.pendingApprovals > 0) { return true; }
+    for (Json tab : session.tabs) {
+      if (tab.type == "editor" && tab.dirty || tab.type == "native" && tab.state != "exited") { return true; }
+    }
+    return false;
+  }
+
+  @OnMounted
+  public void begin() {
+    PageApi.onLeave(event -> {
+      if (!agreed && atRisk()) { PageApi.hold(event); }
+    });
+    PageApi.onKey(event -> {
+      boolean reloads = event.key == "F5" || (event.ctrlKey || event.metaKey) && event.key.toLowerCase() == "r";
+      if (reloads && atRisk()) {
+        PageApi.hold(event);
+        open = true;
+        PageApi.focus("page-reload-confirm");
+      }
+    });
+  }
+
+  public void close() {
+    open = false;
+    Composables.useEventBus("idel.focus").emit({});
+  }
+
+  public void reload() {
+    agreed = true;
+    Location.reload();
+  }
+}
+</code>

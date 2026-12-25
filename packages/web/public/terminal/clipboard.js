@@ -2,9 +2,10 @@
 
 import { $, pasteConfirmDialog, pasteConfirmRun } from "./dom.js";
 import { focusActiveInput } from "./input.js";
-import { queueNativeInput } from "./native-terminal.js";
+import { pasteIntoNative } from "./native-terminal.js";
 import { line } from "./output.js";
 import { tabs } from "./tabs.js";
+import { needsPasteCheck, pastePreview } from "../text/paste.js";
 
 const pasteConfirmPreview = $("paste-confirm-preview");
 let pendingNativePaste = null;
@@ -27,35 +28,23 @@ export function showClipboardBlocked(kind) {
   line(`${kind} is blocked by Preferences.`, "muted");
 }
 
-export function shouldConfirmNativePaste(text) {
-  const value = String(text ?? "");
-  return /[\r\n]/.test(value) || /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(value) || value.length > 80;
-}
-
-export function isLikelyNativePasteData(data) {
-  const value = String(data ?? "");
-  if (!value || value === "\r" || value === "\n") return false;
-  if (/^\x1b\[[0-9;?]*[~A-Za-z]$/.test(value)) return false;
-  return value.length > 12 || /[\r\n]/.test(value);
-}
-
 export function queueNativePaste(tab, text) {
   if (!text) return;
   if (clipboardPasteBlocked()) {
     showClipboardBlocked("Paste");
     return;
   }
-  if (shouldConfirmNativePaste(text)) {
+  if (needsPasteCheck(text)) {
     openPasteConfirmDialog(tab, text);
     return;
   }
-  queueNativeInput(tab, text, true);
+  pasteIntoNative(tab, text);
 }
 
 export function openPasteConfirmDialog(tab, text) {
   if (!tab?.id) return;
   pendingNativePaste = { tabId: tab.id, text: String(text ?? "") };
-  if (pasteConfirmPreview) pasteConfirmPreview.textContent = nativePastePreview(pendingNativePaste.text);
+  if (pasteConfirmPreview) pasteConfirmPreview.textContent = pastePreview(pendingNativePaste.text);
   if (!pasteConfirmDialog) {
     if (confirm("Paste this text into the native shell?")) confirmNativePaste();
     return;
@@ -81,18 +70,8 @@ export function confirmNativePaste() {
     else pasteConfirmDialog.removeAttribute("open");
   }
   const tab = tabs.find((item) => item.id === pending?.tabId);
-  if (tab?.type === "native" && pending?.text) queueNativeInput(tab, pending.text, true);
+  if (tab?.type === "native" && pending?.text) pasteIntoNative(tab, pending.text);
   focusActiveInput();
-}
-
-function nativePastePreview(text) {
-  const normalized = String(text ?? "").replace(/\r\n/g, "\n").replace(/\r/g, "\n");
-  const visible = normalized
-    .replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, (ch) => `^${String.fromCharCode(ch.charCodeAt(0) + 64)}`);
-  const lines = visible.split("\n");
-  const clipped = lines.slice(0, 8).join("\n");
-  const suffix = lines.length > 8 ? `\n... ${lines.length - 8} more line(s)` : "";
-  return (clipped + suffix).slice(0, 1200);
 }
 
 export async function copyLineText(text, button) {

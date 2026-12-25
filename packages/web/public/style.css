@@ -302,7 +302,7 @@ a:hover {
 
 .demo,
 .term-output,
-.editor-input,
+:is(textarea.editor-input, .editor-input textarea),
 .palette-results,
 .workflow-list,
 .native-sessions-list,
@@ -322,7 +322,7 @@ a:hover {
 
 .demo:hover,
 .term-output:hover,
-.editor-input:hover,
+:is(textarea.editor-input, .editor-input textarea):hover,
 .palette-results:hover,
 .workflow-list:hover,
 .native-sessions-list:hover,
@@ -340,7 +340,7 @@ a:hover {
 
 .demo::-webkit-scrollbar,
 .term-output::-webkit-scrollbar,
-.editor-input::-webkit-scrollbar,
+:is(textarea.editor-input, .editor-input textarea)::-webkit-scrollbar,
 .palette-results::-webkit-scrollbar,
 .workflow-list::-webkit-scrollbar,
 .native-sessions-list::-webkit-scrollbar,
@@ -359,7 +359,7 @@ a:hover {
 
 .demo::-webkit-scrollbar-track,
 .term-output::-webkit-scrollbar-track,
-.editor-input::-webkit-scrollbar-track,
+:is(textarea.editor-input, .editor-input textarea)::-webkit-scrollbar-track,
 .palette-results::-webkit-scrollbar-track,
 .workflow-list::-webkit-scrollbar-track,
 .native-sessions-list::-webkit-scrollbar-track,
@@ -377,7 +377,7 @@ a:hover {
 
 .demo::-webkit-scrollbar-thumb,
 .term-output::-webkit-scrollbar-thumb,
-.editor-input::-webkit-scrollbar-thumb,
+:is(textarea.editor-input, .editor-input textarea)::-webkit-scrollbar-thumb,
 .palette-results::-webkit-scrollbar-thumb,
 .workflow-list::-webkit-scrollbar-thumb,
 .native-sessions-list::-webkit-scrollbar-thumb,
@@ -399,7 +399,7 @@ a:hover {
 
 .demo::-webkit-scrollbar-thumb:hover,
 .term-output::-webkit-scrollbar-thumb:hover,
-.editor-input::-webkit-scrollbar-thumb:hover,
+:is(textarea.editor-input, .editor-input textarea)::-webkit-scrollbar-thumb:hover,
 .palette-results::-webkit-scrollbar-thumb:hover,
 .workflow-list::-webkit-scrollbar-thumb:hover,
 .native-sessions-list::-webkit-scrollbar-thumb:hover,
@@ -418,7 +418,7 @@ a:hover {
 
 .demo::-webkit-scrollbar-thumb:active,
 .term-output::-webkit-scrollbar-thumb:active,
-.editor-input::-webkit-scrollbar-thumb:active,
+:is(textarea.editor-input, .editor-input textarea)::-webkit-scrollbar-thumb:active,
 .palette-results::-webkit-scrollbar-thumb:active,
 .workflow-list::-webkit-scrollbar-thumb:active,
 .native-sessions-list::-webkit-scrollbar-thumb:active,
@@ -436,7 +436,7 @@ a:hover {
 
 .demo::-webkit-scrollbar-corner,
 .term-output::-webkit-scrollbar-corner,
-.editor-input::-webkit-scrollbar-corner,
+:is(textarea.editor-input, .editor-input textarea)::-webkit-scrollbar-corner,
 .palette-results::-webkit-scrollbar-corner,
 .workflow-list::-webkit-scrollbar-corner,
 .native-sessions-list::-webkit-scrollbar-corner,
@@ -1790,7 +1790,7 @@ h1 {
 .editor-findbar[hidden] {
   display: none;
 }
-.editor-find-input {
+:is(input.editor-find-input, .editor-find-input input) {
   min-width: 0;
   height: 1.8rem;
   border: 1px solid var(--border);
@@ -1802,7 +1802,7 @@ h1 {
   outline: 0;
   padding: 0 0.55rem;
 }
-.editor-find-input:focus {
+:is(input.editor-find-input, .editor-find-input input):focus {
   border-color: var(--accent);
 }
 .editor-match {
@@ -1825,7 +1825,7 @@ h1 {
   min-height: 0;
 }
 .editor-highlight,
-.editor-input {
+:is(textarea.editor-input, .editor-input textarea) {
   position: absolute;
   inset: 0;
   margin: 0;
@@ -1850,14 +1850,14 @@ h1 {
   color: inherit;
   font: inherit;
 }
-.editor-input {
+:is(textarea.editor-input, .editor-input textarea) {
   resize: none;
   background: transparent;
   color: transparent;
   caret-color: var(--fg);
   -webkit-text-fill-color: transparent;
 }
-.editor-input::selection {
+:is(textarea.editor-input, .editor-input textarea)::selection {
   background: color-mix(in srgb, var(--accent) 28%, transparent);
 }
 .tok-comment {
@@ -3219,7 +3219,7 @@ body.logs-hidden .term-side {
   padding: 0.85rem 0.95rem;
   border-bottom: 1px solid var(--border);
 }
-.screenshot-redact-extra label {
+.screenshot-redact-extra > :is(label, span) {
   color: var(--fg);
   font-size: 0.86rem;
   font-weight: 650;
@@ -3438,15 +3438,15 @@ body.logs-hidden .term-side {
   .editor-findbar {
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   }
-  .editor-find-input:first-child,
-  .editor-find-input:nth-child(2) {
+  :is(input.editor-find-input, .editor-find-input input):first-child,
+  :is(input.editor-find-input, .editor-find-input input):nth-child(2) {
     grid-column: 1 / -1;
   }
   .editor-shell {
     min-height: 220px;
   }
   .editor-highlight,
-  .editor-input {
+  :is(textarea.editor-input, .editor-input textarea) {
     padding: 0.75rem 0.85rem;
   }
   .preferences-dialog,

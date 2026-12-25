@@ -1,0 +1,317 @@
+<template>
+  <section class="term-output native-output" role="region" data-jv-component="shell" :id="tab.id + '-panel'" :aria-labelledby="tab.id" :hidden="!active">
+    <div class="native-toolbar">
+      <span class="native-toolbar-title">{{ shellName == '' ? tab.title : shellName }}</span>
+      <span class="native-toolbar-meta">{{ facts }}</span>
+      <span class="native-toolbar-spacer"></span>
+      <span :class="'native-status-pill ' + tab.state">{{ tab.state == 'disconnected' ? 'offline' : tab.state }}</span>
+      <j-button v-for="tool in tools" :key="tool.does" class="editor-btn" :title="tool.title" :disabled="tool.off" data-jvl-on-click="use(tool.does)">{{ flash.does == tool.does ? flash.label : tool.name }}</j-button>
+    </div>
+    <div class="native-xterm" :id="tab.id + '-screen'"></div>
+    <div v-for="note in notes" :class="'line ' + note.cls"><span class="line-body">{{ note.text }}</span></div>
+  </section>
+</template>
+
+<code lang="java">
+import io.javelle.plugins.nativebridge.Json;
+import one.nextera.idel.components.npm.page.PageApi;
+import one.nextera.idel.components.npm.server.ServerApi;
+import one.nextera.idel.components.npm.shell.ShellApi;
+import one.nextera.idel.components.npm.text.TextApi;
+
+/**
+ * A native shell in a tab. What is typed goes straight to a shell of the
+ * system, so IDEL neither checks nor records it.
+ *
+ * Its state is tab.state: starting, running, stopping, disconnected or exited.
+ */
+@Component("shell")
+public final class Shell {
+  @Prop private Json tab;
+  @Prop private boolean active;
+  @State private String shellName = "";
+  @State private String folder = "";
+  @State private String process = "";
+  @State private int cols = 80;
+  @State private int rows = 24;
+  /** The size the server knows. */
+  @State private String sentSize = "";
+  @State private int resizes = 0;
+  /** Typed, but not sent yet. One request at a time keeps the keys in order. */
+  @State private String waiting = "";
+  @State private boolean sending = false;
+  /** Rises with every shell of this tab, so that what comes late from an older one is dropped. */
+  @State private int round = 0;
+  @State private String trouble = "";
+  @State private List<Json> notes = [];
+  /** A word shown on a button for a moment: { does, label }. */
+  @State private Json flash = { "does": "", "label": "" };
+
+  @Computed private Json settings() { return Stores.use("settings").get(); }
+
+  @Computed private String facts() {
+    return (folder == "" ? "" : folder + " · ") + (process == "" ? "" : "pid " + process + " · ") + cols + "x" + rows;
+  }
+
+  @Computed private List<Json> tools() {
+    boolean gone = tab.session == "" || tab.state != "running" && tab.state != "disconnected";
+    return [
+      { "does": "copy", "name": "Copy", "title": "Copy selected native terminal text, or visible output", "off": false },
+      { "does": "screenshot", "name": "Shot", "title": "Screenshot this native shell", "off": false },
+      { "does": "interrupt", "name": "Ctrl+C", "title": "Send SIGINT / Ctrl+C", "off": gone },
+      { "does": "terminate", "name": "Term", "title": "Send SIGTERM", "off": gone },
+      { "does": "kill", "name": "Kill", "title": "Send SIGKILL", "off": gone },
+      { "does": "sessions", "name": "Sessions", "title": "Shell sessions of this server", "off": false },
+      { "does": "restart", "name": "Restart", "title": "Stop this shell and start a fresh one", "off": tab.state == "stopping" },
+      { "does": "close", "name": "Close", "title": "Close this shell and its tab", "off": false }
+    ];
+  }
+
+  @OnMounted
+  public void begin() {
+    if (!PageApi.isDrawn(tab.id + "-panel")) { return; }
+    Composables.useEventBus("idel.shell").on(event -> {
+      if (event.tab == tab.id) { act(event.does, event.text); }
+    });
+    openScreen();
+    if (tab.session == "") {
+      ShellApi.notice(tab.id, "Starting native shell...");
+      start();
+    } else {
+      adopt(tab.info);
+      ShellApi.notice(tab.id, "Attached to " + shellName + " · " + folder);
+      follow();
+    }
+  }
+
+  public void openScreen() {
+    ShellApi.open(tab.id, tab.id + "-screen", data -> { type(data); }, text -> { paste(text); }, (wide, high) -> { resized(wide, high); });
+    Json size = ShellApi.size(tab.id);
+    cols = size.cols;
+    rows = size.rows;
+  }
+
+  public void act(String does, String text) {
+    if (does == "paste") { ShellApi.paste(tab.id, text); }
+    if (does == "end") { end(); }
+    if (does == "stop") { stop(); }
+    use(does);
+  }
+
+  public void use(String does) {
+    if (does == "copy") { copy(); }
+    if (does == "screenshot") { Composables.useEventBus("idel.open").emit({ "panel": "screenshot", "tab": tab.id }); }
+    if (does == "interrupt" || does == "terminate") { signal(does); }
+    if (does == "kill" && PageApi.confirm("Force kill this native shell session?")) { signal(does); }
+    if (does == "sessions") { Composables.useEventBus("idel.open").emit({ "panel": "shell-sessions" }); }
+    if (does == "restart") { restart(); }
+    if (does == "close") { Composables.useEventBus("idel.close").emit({ "tab": tab.id }); }
+  }
+
+  // What is shown
+
+  public void mark(String state) {
+    Json own = tab;
+    own.state = state;
+    Stores.use("session").set(Stores.use("session").get());
+  }
+
+  public void note(String text, String cls) { notes.add({ "text": text, "cls": cls }); }
+
+  public void say(String does, String label) {
+    flash = { "does": does, "label": label };
+    Timers.setTimeout(() -> {
+      if (flash.does == does && flash.label == label) { flash = { "does": "", "label": "" }; }
+    }, 1100);
+  }
+
+  /** Something about the shells of the server has changed. */
+  public void tell() { Composables.useEventBus("idel.shells").emit({}); }
+
+  // The shell on the server
+
+  @Computed private String path(String what) { return "/api/native/" + tab.session + "/" + what; }
+
+  public void start() {
+    int asked = round;
+    ServerApi.call("POST", "/api/native/start", { "cols": cols, "rows": rows }, (status, info) -> {
+      if (asked != round) {
+        // Its tab is gone or has a newer shell, so nobody would ever close this one.
+        if (info.id) { ServerApi.call("POST", "/api/native/" + info.id + "/close", {}, (ended, reply) -> { tell(); }); }
+        return;
+      }
+      if (!info.id) {
+        ShellApi.notice(tab.id, "Native terminal error: " + (info.error ? info.error : "HTTP " + status));
+        mark("exited");
+        return;
+      }
+      adopt(info);
+      ShellApi.notice(tab.id, shellName + " · " + folder);
+      ShellApi.notice(tab.id, "Direct OS shell: not parsed by IDEL and not written to OpenLogs.");
+      follow();
+    });
+  }
+
+  public void adopt(Json info) {
+    Json own = tab;
+    own.session = info.id;
+    own.title = (info.pty == false ? "Shell " : "PTY ") + tab.number;
+    shellName = info.shell ? info.shell : "shell";
+    folder = info.cwd ? info.cwd : "";
+    process = info.pid ? String.valueOf(info.pid) : "";
+    sentSize = info.cols + "x" + info.rows;
+    mark(info.exited ? "exited" : "running");
+    sendSize();
+  }
+
+  public void follow() {
+    int asked = round;
+    trouble = "";
+    tell();
+    ShellApi.follow(tab.id, path("stream"), (event, data) -> {
+      if (asked != round) { return; }
+      if (event == "ready") { adopt(data); }
+      if (event == "error") { trouble = ": " + data.error; }
+      if (event == "exit") {
+        note("native shell exited" + (data.code == null ? "" : " (" + data.code + ")"), "muted");
+        mark("exited");
+        tell();
+      }
+      if (event == "closed" && tab.state != "exited") {
+        note("native shell stream disconnected" + trouble, "err");
+        mark("disconnected");
+        tell();
+      }
+    });
+  }
+
+  public void resized(int wide, int high) {
+    cols = wide;
+    rows = high;
+    resizes = resizes + 1;
+    int asked = resizes;
+    Timers.setTimeout(() -> {
+      if (asked == resizes) { sendSize(); }
+    }, 80);
+  }
+
+  public void sendSize() {
+    String size = cols + "x" + rows;
+    if (tab.state != "running" || size == sentSize) { return; }
+    ServerApi.call("POST", path("resize"), { "cols": cols, "rows": rows }, (status, reply) -> {
+      if (status == 200) { sentSize = size; }
+    });
+  }
+
+  // Input
+
+  public void paste(String text) {
+    if (settings().blockPaste) {
+      Composables.useEventBus("idel.line").emit({ "text": "Paste is blocked by Preferences.", "cls": "muted" });
+      return;
+    }
+    if (TextApi.needsPasteCheck(text)) { Composables.useEventBus("idel.open").emit({ "panel": "paste", "tab": tab.id, "text": text }); }
+    else { ShellApi.paste(tab.id, text); }
+  }
+
+  public void type(String data) {
+    if (tab.state != "running") { return; }
+    waiting = waiting + data;
+    send();
+  }
+
+  public void send() {
+    if (sending || waiting == "") { return; }
+    String data = waiting;
+    int asked = round;
+    waiting = "";
+    sending = true;
+    ServerApi.call("POST", path("input"), { "data": data }, (status, reply) -> {
+      if (asked != round) { return; }
+      sending = false;
+      if (status != 200) { note("native input failed: " + (status == 0 ? reply.error : "HTTP " + status), "err"); }
+      send();
+    });
+  }
+
+  public void copy() {
+    if (settings().blockCopy) {
+      say("copy", "Blocked");
+      Composables.useEventBus("idel.line").emit({ "text": "Copy is blocked by Preferences.", "cls": "muted" });
+      return;
+    }
+    String text = ShellApi.text(tab.id);
+    if (text.trim() == "") { say("copy", "Empty"); }
+    else { PageApi.copy(text, copied -> { say("copy", copied ? "Copied" : "Failed"); }); }
+  }
+
+  public void signal(String name) {
+    if (tab.session == "" || tab.state == "exited" || tab.state == "stopping") {
+      say(name, "Off");
+      return;
+    }
+    String before = tab.state;
+    if (name == "kill") { mark("stopping"); }
+    ServerApi.call("POST", path("signal"), { "signal": name }, (status, reply) -> {
+      say(name, status == 200 ? "Sent" : "Failed");
+      if (status == 404) { mark("exited"); }
+      else if (status != 200 && name == "kill") { mark(before); }
+      if (name != "interrupt") { tell(); }
+    });
+  }
+
+  // Ending
+
+  /** Ends the shell and leaves the tab, with what the shell printed. */
+  public void stop() {
+    String before = tab.state;
+    mark("stopping");
+    ServerApi.call("POST", path("close"), {}, (status, reply) -> {
+      if (status == 200) { ShellApi.notice(tab.id, "Close signal sent."); }
+      else if (status == 404) {
+        ShellApi.notice(tab.id, "Shell session is no longer running.");
+        mark("exited");
+      } else {
+        mark(before);
+        Composables.useEventBus("idel.line").emit({ "text": "Close shell failed: " + (reply.error ? reply.error : "HTTP " + status), "cls": "err" });
+      }
+      tell();
+    });
+  }
+
+  /** The tab is closing. */
+  public void end() {
+    round = round + 1;
+    ShellApi.close(tab.id);
+    if (tab.session != "" && tab.state != "exited") { ServerApi.call("POST", path("close"), {}, (status, reply) -> { tell(); }); }
+  }
+
+  public void restart() {
+    round = round + 1;
+    int asked = round;
+    boolean ended = tab.session == "" || tab.state == "exited";
+    mark("stopping");
+    if (ended) { again(asked); }
+    else { ServerApi.call("POST", path("close"), {}, (status, reply) -> { again(asked); }); }
+  }
+
+  public void again(int asked) {
+    if (asked != round) { return; }
+    ShellApi.close(tab.id);
+    notes.clear();
+    shellName = "";
+    folder = "";
+    process = "";
+    waiting = "";
+    sending = false;
+    Json own = tab;
+    own.session = "";
+    own.title = "Shell " + tab.number;
+    mark("starting");
+    openScreen();
+    ShellApi.notice(tab.id, "Restarting native shell...");
+    ShellApi.focus(tab.id);
+    start();
+  }
+}
+</code>

@@ -9,6 +9,7 @@ import {
   isBatchLine,
   isLocalClearCommand,
   isSingleLocalClearCommand,
+  isWorkflowCommand,
   parseIdelLine,
   parseLearnCommand,
   planLine,
@@ -18,8 +19,12 @@ import {
   tokenizeIdel,
 } from "./public/text/command-line.js";
 import { dictionaryHaystack, dictionaryInsertLine, rankItems, searchDictionary, sortRegistry } from "./public/text/dictionary.js";
+import { findMatches, nextMatch, replaceMatches, selectedMatch } from "./public/text/find.js";
 import { highlightPieces, languageForPath } from "./public/text/highlight.js";
 import { markdownBlocks } from "./public/text/markdown.js";
+import { needsPasteCheck, pastePreview } from "./public/text/paste.js";
+import { platformExamples, platformLabel } from "./public/text/platform.js";
+import { knownProviders, pickProvider, providerLabel } from "./public/text/providers.js";
 import { redactSecrets } from "./public/text/redact.js";
 import { searchRecords, terminalRecords, turnRecords } from "./public/text/search.js";
 import { readWorkflows, withWorkflow, withoutWorkflow } from "./public/text/workflows.js";
@@ -371,5 +376,58 @@ describe("redaction", () => {
 
   it("hides the words a person adds, as plain text", () => {
     expect(redactSecrets("a.b axb acme", "a.b, acme")).toBe("[hidden] axb [hidden]");
+  });
+});
+
+describe("find and replace", () => {
+  it("takes the query as plain text, with or without case", () => {
+    expect(findMatches("a.b A.B axb", "a.b", false)).toEqual([{ start: 0, end: 3 }, { start: 4, end: 7 }]);
+    expect(findMatches("a.b A.B", "A.B", true)).toEqual([{ start: 4, end: 7 }]);
+    expect(findMatches("abc", "", false)).toEqual([]);
+    for (const query of ["(", "[a", "\\", "$&", "a-b", "/"]) expect(findMatches(`x${query}x`, query, true)).toEqual([{ start: 1, end: 1 + query.length }]);
+  });
+
+  it("goes round in both directions", () => {
+    const matches = findMatches("ab ab ab", "ab", true);
+    expect(selectedMatch(matches, 3, 5)).toBe(1);
+    expect([nextMatch(matches, 0, 0, false), nextMatch(matches, 6, 8, false), nextMatch(matches, 7, 7, false)]).toEqual([0, 0, 0]);
+    expect([nextMatch(matches, 4, 4, true), nextMatch(matches, 0, 2, true), nextMatch(matches, 0, 0, true)]).toEqual([1, 2, 2]);
+    expect(nextMatch([], 0, 0, false)).toBe(-1);
+  });
+
+  it("replaces every match with the text as it is", () => {
+    expect(replaceMatches("a-a-b", findMatches("a-a-b", "a", true), "$&")).toBe("$&-$&-b");
+    expect(replaceMatches("abc", [], "x")).toBe("abc");
+  });
+});
+
+describe("pastes into a shell", () => {
+  it("asks about line breaks, control characters and long text", () => {
+    expect(["ls -la", "a\tb"].map(needsPasteCheck)).toEqual([false, false]);
+    expect(["ls\n", "a\rb", "\x1b[A", "x".repeat(81)].map(needsPasteCheck)).toEqual([true, true, true, true]);
+  });
+
+  it("previews with control characters visible", () => {
+    expect(pastePreview("a\r\nb\x03\x1b\x7f")).toBe("a\nb^C^[^?");
+    expect(pastePreview(Array.from({ length: 10 }, (_, line) => line).join("\n"))).toBe("0\n1\n2\n3\n4\n5\n6\n7\n... 2 more line(s)");
+  });
+});
+
+describe("server facts", () => {
+  it("names systems and gives their examples", () => {
+    expect(platformLabel("win32")).toMatch(/Windows/);
+    expect(platformExamples("darwin").packages).not.toEqual(platformExamples("linux").packages);
+  });
+
+  it("keeps to providers it knows, preferred ones first", () => {
+    const known = knownProviders(["openai", "nonsense", "api"]);
+    expect(known).toEqual(["openai", "api"]);
+    expect(pickProvider(known, "nonsense", "api")).toBe("api");
+    expect(pickProvider(known, "", undefined)).toBe("openai");
+    expect(providerLabel("openai")).toMatch(/OpenAI/);
+  });
+
+  it("knows the commands that the page keeps to itself", () => {
+    expect(["run.workflow name=a", "list.workflows", "run.script path=a"].map(isWorkflowCommand)).toEqual([true, true, false]);
   });
 });

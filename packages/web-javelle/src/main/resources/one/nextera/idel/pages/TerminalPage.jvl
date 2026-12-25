@@ -12,10 +12,12 @@
           </div>
         </div>
         <j-button id="new-terminal" class="tab-new" title="New terminal" aria-label="New IDEL terminal" data-jvl-on-click="addTerminal">+</j-button>
-        <j-button id="new-native-terminal" class="tab-new native-new" :title="session.nativeAvailable ? 'New native shell' : 'Native shell tabs are disabled on this server.'" aria-label="New native shell" :disabled="!session.nativeAvailable" data-jvl-on-click="addShell">sh</j-button>
+        <j-button id="new-native-terminal" class="tab-new native-new" :title="session.nativeAvailable ? 'New native shell' : 'Native shell tabs are disabled on this server.'" aria-label="New native shell" :disabled="!session.nativeAvailable" data-jvl-on-click="addShell(null)">sh</j-button>
       </div>
       <div v-for="tab in session.tabs" :key="tab.id" class="pane-slot">
         <div v-if="tab.type == 'terminal'" class="pane-slot"><j-component src="one/nextera/idel/components/TerminalPane.jvl" :tab="tab" :active="tab.id == session.tabId"></j-component></div>
+        <div v-if="tab.type == 'native'" class="pane-slot"><j-component src="one/nextera/idel/components/Shell.jvl" :tab="tab" :active="tab.id == session.tabId"></j-component></div>
+        <div v-if="tab.type == 'editor'" class="pane-slot"><j-component src="one/nextera/idel/components/FileEditor.jvl" :tab="tab" :active="tab.id == session.tabId"></j-component></div>
       </div>
       <div class="sr-only" id="terminal-announcer" role="status" aria-live="polite">{{ announced }}</div>
       <j-component src="one/nextera/idel/components/CommandBox.jvl"></j-component>
@@ -29,6 +31,7 @@
     <j-component src="one/nextera/idel/panels/Search.jvl"></j-component>
     <j-component src="one/nextera/idel/panels/Palette.jvl"></j-component>
     <j-component src="one/nextera/idel/panels/Workflows.jvl"></j-component>
+    <j-component src="one/nextera/idel/panels/ShellSessions.jvl"></j-component>
     <j-component src="one/nextera/idel/panels/Dictionary.jvl"></j-component>
     <j-component src="one/nextera/idel/panels/Knowledge.jvl"></j-component>
     <j-component src="one/nextera/idel/panels/PolicyStudio.jvl"></j-component>
@@ -36,6 +39,9 @@
     <j-component src="one/nextera/idel/panels/AiSetup.jvl"></j-component>
     <j-component src="one/nextera/idel/panels/Preferences.jvl"></j-component>
     <j-component src="one/nextera/idel/panels/AskContext.jvl"></j-component>
+    <j-component src="one/nextera/idel/panels/Screenshot.jvl"></j-component>
+    <j-component src="one/nextera/idel/panels/PasteCheck.jvl"></j-component>
+    <j-component src="one/nextera/idel/panels/LeaveCheck.jvl"></j-component>
   </j-page>
 </template>
 
@@ -43,6 +49,7 @@
 import io.javelle.plugins.nativebridge.Json;
 import one.nextera.idel.components.npm.page.PageApi;
 import one.nextera.idel.components.npm.server.ServerApi;
+import one.nextera.idel.components.npm.shell.ShellApi;
 import one.nextera.idel.components.npm.text.TextApi;
 
 /** The frame around the parts: the workspace tabs, the mode, and what the server says about itself. */
@@ -51,6 +58,7 @@ public final class TerminalPage {
   @State private String announced = "";
   @State private int tabCount = 1;
   @State private int terminalCount = 1;
+  @State private int shellCount = 0;
 
   @Computed private Json session() { return Stores.use("session").get(); }
 
@@ -62,7 +70,14 @@ public final class TerminalPage {
     Composables.useEventBus("idel.focus").on(event -> { focusTab(); });
     Composables.useEventBus("idel.show").on(event -> { show(event.tab); });
     Composables.useEventBus("idel.tab").on(event -> {
-      if (event.type == "terminal") { addTerminal(); } else { addShell(); }
+      if (event.type == "terminal") { addTerminal(); }
+      if (event.type == "native") { addShell(event.info); }
+      if (event.type == "editor") { addEditor(event); }
+    });
+    Composables.useEventBus("idel.close").on(event -> {
+      for (Json tab : session().tabs) {
+        if (tab.id == event.tab) { close(tab); break; }
+      }
     });
     refreshHealth();
     focusTab();
@@ -107,7 +122,9 @@ public final class TerminalPage {
 
   /** Puts the cursor where typing goes in the tab that is shown. */
   public void focusTab() {
-    if (session().tabId == session().terminalId) { PageApi.focus("input"); }
+    String id = session().tabId;
+    if (id == session().terminalId) { PageApi.focus("input"); } else { PageApi.focus(id + "-text"); }
+    ShellApi.focus(id);
   }
 
   @Computed private String tabClass(Json tab) {
@@ -123,16 +140,44 @@ public final class TerminalPage {
     return tab.type != "terminal" || terminals > 1;
   }
 
-  public void addTerminal() {
+  public void addTab(Json tab) {
     tabCount = tabCount + 1;
-    terminalCount = terminalCount + 1;
-    Json tab = { "id": "tab-" + tabCount, "type": "terminal", "title": "Terminal " + terminalCount, "history": [], "recalled": -1 };
+    tab.id = "tab-" + tabCount;
     List<Json> tabs = session().tabs;
     tabs.add(tab);
     show(tab);
   }
 
-  public void addShell() { }
+  public void addTerminal() {
+    terminalCount = terminalCount + 1;
+    addTab({ "type": "terminal", "title": "Terminal " + terminalCount, "history": [], "recalled": -1 });
+  }
+
+  /** Opens a new shell, or one that runs on the server already. */
+  public void addShell(Json info) {
+    if (!info && !session().nativeAvailable) {
+      Composables.useEventBus("idel.line").emit({ "text": "Native shell tabs are disabled on this server.", "cls": "err" });
+      return;
+    }
+    for (Json tab : session().tabs) {
+      if (info && tab.type == "native" && tab.session == info.id) {
+        show(tab);
+        return;
+      }
+    }
+    shellCount = shellCount + 1;
+    addTab({ "type": "native", "title": "Shell " + shellCount, "number": shellCount, "state": "starting", "session": info ? info.id : "", "info": info });
+  }
+
+  public void addEditor(Json file) {
+    for (Json tab : session().tabs) {
+      if (tab.type == "editor" && tab.title == file.file) {
+        show(tab);
+        return;
+      }
+    }
+    addTab({ "type": "editor", "title": file.file, "content": file.content, "language": file.language, "dirty": false });
+  }
 
   public void show(Json tab) {
     Json next = session();
@@ -144,6 +189,8 @@ public final class TerminalPage {
 
   public void close(Json tab) {
     if (!canClose(tab)) { return; }
+    if (tab.type == "editor" && tab.dirty && !PageApi.confirm("Close " + tab.title + " without saving?")) { return; }
+    if (tab.type == "native") { Composables.useEventBus("idel.shell").emit({ "does": "end", "tab": tab.id }); }
     Json next = session();
     List<Json> left = [];
     int index = 0;

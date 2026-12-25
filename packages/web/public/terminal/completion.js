@@ -12,6 +12,9 @@ let completeSeq = 0;
 /** The list holds whole lines to type instead of endings for the current word. */
 let wholeLines = false;
 const COMPLETION_LIMIT = 30;
+/** Whether the list for the line as it is now is still on its way. */
+let awaited = false;
+let onAnswer = null;
 
 export async function updateCompletions() {
   if (activeTab()?.type !== "terminal") return hideCompletions();
@@ -21,6 +24,8 @@ export async function updateCompletions() {
   if (!value.trim() && !context.allowEmpty) return hideCompletions();
   clearTimeout(completeTimer);
   const seq = ++completeSeq;
+  awaited = true;
+  onAnswer = null;
   completeTimer = setTimeout(async () => {
     let found = [];
     try {
@@ -35,8 +40,18 @@ export async function updateCompletions() {
     if (seq !== completeSeq) return;
     shared.completions = found;
     wholeLines = false;
+    const then = onAnswer;
+    awaited = false;
+    onAnswer = null;
     renderCompletions();
+    then?.();
   }, 90);
+}
+
+/** Does it once the list fits the line again; false if it does already. */
+export function afterAnswer(action) {
+  if (awaited) onAnswer = action;
+  return awaited;
 }
 
 export function showLineChoices(lines) {
@@ -100,6 +115,8 @@ function scrollSelectedCompletionIntoViewNow() {
 export function hideCompletions() {
   clearTimeout(completeTimer);
   completeSeq += 1;
+  awaited = false;
+  onAnswer = null;
   completionsEl.hidden = true;
   shared.completions = [];
   shared.compSel = -1;

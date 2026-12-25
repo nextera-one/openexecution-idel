@@ -25,6 +25,9 @@
       <span v-if="row.actions" class="line-actions" aria-label="Line actions">
         <j-button class="line-action" title="Copy" data-jvl-on-click="copy(row)">{{ row.copied ? row.copied : 'Copy' }}</j-button>
         <j-button v-if="row.command" class="line-action" title="Run this command again" data-jvl-on-click="runAgain(row)">Run</j-button>
+        <j-button v-if="row.command" class="line-action" title="Save as workflow" data-jvl-on-click="keep(row)">Save</j-button>
+        <j-button v-if="row.failed" class="line-action" title="Ask AI to explain this error" data-jvl-on-click="explain(row)">Explain</j-button>
+        <j-button class="line-action" title="Screenshot terminal" data-jvl-on-click="photograph">Shot</j-button>
       </span>
     </div>
     <div v-if="asking" class="line ai-progress" role="status" aria-live="polite">
@@ -63,6 +66,7 @@ public final class TerminalPane {
 
   @OnMounted
   public void begin() {
+    if (!PageApi.isDrawn(tab.id + "-panel")) { return; }
     Composables.useEventBus("idel.submit").on(event -> { if (mine(event)) { submit(event.text); } });
     Composables.useEventBus("idel.workflow").on(event -> { if (mine(event) && !session().running) { runSaved(event, true); } });
     Composables.useEventBus("idel.line").on(event -> { if (mine(event)) { line(event.text, event.cls); } });
@@ -90,7 +94,7 @@ public final class TerminalPane {
     boolean actions = cls != "muted" && text.trim() != "";
     add({
       "kind": "line", "cls": "line " + cls + (actions ? " has-actions" : ""), "text": text,
-      "actions": actions, "command": cls == "cmd" ? commandIn(text) : ""
+      "actions": actions, "command": cls == "cmd" ? commandIn(text) : "", "failed": cls == "err"
     });
     announce(text);
   }
@@ -111,15 +115,36 @@ public final class TerminalPane {
   }
 
   public void copy(Json row) {
-    PageApi.copy(row.text, copied -> {
-      row.copied = copied ? "Copied" : "Failed";
-      Timers.setTimeout(() -> { row.copied = ""; }, 1100);
-    });
+    if (settings().blockCopy) {
+      copied(row, "Blocked");
+      line("Copy is blocked by Preferences.", "muted");
+    } else { PageApi.copy(row.text, done -> { copied(row, done ? "Copied" : "Failed"); }); }
+  }
+
+  public void copied(Json row, String label) {
+    row.copied = label;
+    Timers.setTimeout(() -> { row.copied = ""; }, 1100);
   }
 
   public void runAgain(Json row) {
-    if (session().running) { return; }
-    submit(row.command);
+    if (session().running || session().aiBusy) { return; }
+    running(true);
+    perform(row.command);
+  }
+
+  public void keep(Json row) { Composables.useEventBus("idel.open").emit({ "panel": "workflows", "command": row.command }); }
+
+  public void photograph() { Composables.useEventBus("idel.open").emit({ "panel": "screenshot", "tab": tab.id }); }
+
+  public void explain(Json row) {
+    String question = "Explain this IDEL terminal error and suggest the safest fix:\n" + row.text.trim();
+    if (session().aiAvailable) {
+      if (!session().running && !session().aiBusy) { ask(question, "? explain error"); }
+      return;
+    }
+    Composables.useEventBus("idel.type").emit({ "text": "ask.ai prompt=" + TextApi.quoteDictionaryValue(question) });
+    Composables.useEventBus("idel.open").emit({ "panel": "ai-setup" });
+    line("Ask AI is not set up. Opened setup guide.", "err");
   }
 
   public void starter(String command) {
@@ -277,6 +302,10 @@ public final class TerminalPane {
         }
         return;
       }
+      if (TextApi.isEditorCommand(command)) {
+        edit(command);
+        return;
+      }
     }
     if (echo) { line("idel> " + command, "cmd"); }
     Json seen = { "ok": false };
@@ -298,6 +327,23 @@ public final class TerminalPane {
         line("Error: " + (data.error ? data.error : "unknown"), "err");
       }
       if (event == "closed") { finished(seen.ok); }
+    });
+  }
+
+  /** Opens a file in a tab of its own. */
+  public void edit(String command) {
+    Json params = TextApi.parseIdelLine(command).params;
+    String path = params.file ? params.file : params.path;
+    line("idel> " + command, "cmd");
+    if (!path) {
+      line("open.editor requires file=<path>", "err");
+      finished(false);
+      return;
+    }
+    ServerApi.call("POST", "/api/editor/open", { "file": path }, (status, found) -> {
+      finished(status == 200);
+      if (status != 200) { line("Editor error: " + (found.error ? found.error : "HTTP " + status), "err"); }
+      else { Composables.useEventBus("idel.tab").emit({ "type": "editor", "file": found.file, "content": found.content ? found.content : "", "language": found.language }); }
     });
   }
 

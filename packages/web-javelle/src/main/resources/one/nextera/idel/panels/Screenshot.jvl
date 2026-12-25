@@ -1,0 +1,107 @@
+<template>
+  <div data-jv-component="screenshot" class="panel-slot">
+    <j-dialog v-if="open" id="screenshot-dialog" class="panel-cover" role="dialog" aria-modal="true" aria-labelledby="screenshot-title" data-jvl-on-dismiss="close">
+      <j-dialog-panel class="screenshot-dialog">
+        <div class="preferences-panel">
+          <div class="preferences-head">
+            <div>
+              <h2 id="screenshot-title">Screenshot</h2>
+              <p>Terminal capture</p>
+            </div>
+            <j-button class="icon-btn" title="Close" aria-label="Close screenshot options" data-jvl-on-click="close">x</j-button>
+          </div>
+          <section class="preference-row">
+            <div class="preference-copy"><span>Area</span><small>Visible viewport or full scrollback</small></div>
+            <span class="theme-toggle" role="group" aria-label="Screenshot area">
+              <j-button :class="scope == 'visible' ? 'theme-btn active' : 'theme-btn'" title="Visible terminal area" :aria-pressed="scope == 'visible' ? 'true' : 'false'" data-jvl-on-click="take('visible')">Visible</j-button>
+              <j-button :class="scope == 'full' ? 'theme-btn active' : 'theme-btn'" title="Full terminal scrollback" :aria-pressed="scope == 'full' ? 'true' : 'false'" data-jvl-on-click="take('full')">Full</j-button>
+            </span>
+          </section>
+          <section class="preference-row">
+            <div class="preference-copy"><span>Redaction</span><small>Hide secrets before export</small></div>
+            <j-button id="screenshot-redact" class="switch" role="switch" title="Hide sensitive text" aria-label="Hide sensitive text" :aria-checked="hiding ? 'true' : 'false'" data-jvl-on-click="flipHiding"><span aria-hidden="true"></span></j-button>
+          </section>
+          <section class="screenshot-redact-extra">
+            <span aria-hidden="true">Also hide</span>
+            <j-input id="screenshot-redact-text" autocomplete="off" aria-label="Also hide" placeholder="comma-separated words or tokens" v-model="extra"></j-input>
+          </section>
+          <div class="screenshot-actions">
+            <j-button class="editor-btn" id="screenshot-copy" data-jvl-on-click="copy">{{ copyLabel }}</j-button>
+            <j-button class="editor-btn" id="screenshot-download" data-jvl-on-click="download">{{ saveLabel }}</j-button>
+          </div>
+        </div>
+      </j-dialog-panel>
+    </j-dialog>
+  </div>
+</template>
+
+<code lang="java">
+import one.nextera.idel.components.npm.image.ImageApi;
+import one.nextera.idel.components.npm.text.TextApi;
+
+/** The text of a terminal as an image, with secrets hidden. */
+@Component("screenshot")
+public final class Screenshot {
+  @State private boolean open = false;
+  @State private String tab = "";
+  @State private String scope = "visible";
+  @State private boolean hiding = true;
+  @State private String extra = "";
+  @State private String copyLabel = "Copy PNG";
+  @State private String saveLabel = "Download PNG";
+
+  @OnMounted
+  public void begin() {
+    Composables.useEventBus("idel.open").on(event -> {
+      if (event.panel == "screenshot") {
+        tab = event.tab;
+        open = true;
+      }
+    });
+  }
+
+  public void close() {
+    open = false;
+    Composables.useEventBus("idel.focus").emit({});
+  }
+
+  public void take(String area) { scope = area; }
+
+  public void flipHiding() { hiding = !hiding; }
+
+  public void say(String copying, String saving) {
+    copyLabel = copying;
+    saveLabel = saving;
+    Timers.setTimeout(() -> {
+      copyLabel = "Copy PNG";
+      saveLabel = "Download PNG";
+    }, 1100);
+  }
+
+  @Computed private String shownText() {
+    String text = ImageApi.textOf(tab, scope);
+    return hiding ? TextApi.redactSecrets(text, extra) : text;
+  }
+
+  public void copy() {
+    if (Stores.use("settings").get().blockCopy) {
+      say("Blocked", "Download PNG");
+      Composables.useEventBus("idel.line").emit({ "text": "Copy is blocked by Preferences.", "cls": "muted" });
+      return;
+    }
+    String text = shownText();
+    if (text.trim() == "") { say("Empty", "Download PNG"); }
+    else { ImageApi.copy(tab, text, scope, copied -> { say(copied ? "Copied" : "Saved", "Download PNG"); }); }
+  }
+
+  public void download() {
+    String text = shownText();
+    if (text.trim() == "") {
+      say("Copy PNG", "Empty");
+      return;
+    }
+    ImageApi.save(tab, text, scope);
+    say("Copy PNG", "Saved");
+  }
+}
+</code>

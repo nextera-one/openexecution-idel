@@ -16,10 +16,11 @@ import {
   parseLearnCommand,
 } from "../text/command-line.js";
 import {
+  afterAnswer,
   applyCompletion,
   hideCompletions,
-  updateCompletionSelection,
   updateCompletions,
+  updateCompletionSelection,
   visibleCompletionCount,
 } from "./completion.js";
 import { $, completionsEl, form, input, modeAskBtn, newNativeTerminalBtn } from "./dom.js";
@@ -293,6 +294,12 @@ async function runIdelInput(value) {
   else await runIdel(value);
 }
 
+function completeWord() {
+  if (shared.compSel < 0 && (expandShorthand() || afterAnswer(completeWord))) return;
+  if (input.value === "" && !shared.completions.length) void showNextCommands();
+  else if (shared.completions.length) applyCompletion(shared.completions[Math.max(0, shared.compSel)]);
+}
+
 export function initInput() {
   modeIdelBtn.addEventListener("click", () => {
     setMode("idel");
@@ -372,9 +379,7 @@ export function initInput() {
     }
     if (e.key === "Tab" && !e.shiftKey) {
       e.preventDefault();
-      if (shared.compSel < 0 && expandShorthand()) return;
-      if (input.value === "" && !shared.completions.length) void showNextCommands();
-      else if (shared.completions.length) applyCompletion(shared.completions[shared.compSel >= 0 ? shared.compSel : 0]);
+      completeWord();
       return;
     }
     if (e.key === "Escape") return hideCompletions();

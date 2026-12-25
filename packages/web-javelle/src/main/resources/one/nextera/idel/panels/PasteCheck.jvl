@@ -1,0 +1,61 @@
+<template>
+  <div data-jv-component="paste-check" class="panel-slot">
+    <j-dialog v-if="tab != ''" id="paste-confirm-dialog" class="panel-cover" role="dialog" aria-modal="true" aria-labelledby="paste-confirm-title" aria-describedby="paste-confirm-copy" data-jvl-on-dismiss="close">
+      <j-dialog-panel class="paste-confirm-dialog">
+        <div class="preferences-panel">
+          <div class="preferences-head">
+            <div>
+              <h2 id="paste-confirm-title">Paste into shell?</h2>
+              <p>Native input</p>
+            </div>
+            <j-button class="icon-btn" title="Cancel" aria-label="Cancel paste" data-jvl-on-click="close">x</j-button>
+          </div>
+          <section class="paste-confirm-body" id="paste-confirm-copy">
+            <p>This paste contains multiple lines, control characters, or enough text to run unintended shell input.</p>
+            <pre id="paste-confirm-preview" data-jv-text="preview"></pre>
+          </section>
+          <div class="paste-confirm-actions">
+            <j-button class="editor-btn" id="paste-confirm-cancel" data-jvl-on-click="close">Cancel</j-button>
+            <j-button class="editor-btn paste-confirm-run" id="paste-confirm-run" data-jvl-on-click="paste">Paste</j-button>
+          </div>
+        </div>
+      </j-dialog-panel>
+    </j-dialog>
+  </div>
+</template>
+
+<code lang="java">
+import one.nextera.idel.components.npm.page.PageApi;
+import one.nextera.idel.components.npm.text.TextApi;
+
+/** Shows a paste into a native shell before it can run anything. */
+@Component("paste-check")
+public final class PasteCheck {
+  /** The tab to paste into; "" while nothing waits. */
+  @State private String tab = "";
+  @State private String pasted = "";
+
+  @Computed private String preview() { return TextApi.pastePreview(pasted); }
+
+  @OnMounted
+  public void begin() {
+    Composables.useEventBus("idel.open").on(event -> {
+      if (event.panel == "paste") {
+        pasted = event.text;
+        tab = event.tab;
+        PageApi.focus("paste-confirm-run");
+      }
+    });
+  }
+
+  public void close() {
+    tab = "";
+    Composables.useEventBus("idel.focus").emit({});
+  }
+
+  public void paste() {
+    Composables.useEventBus("idel.shell").emit({ "does": "paste", "tab": tab, "text": pasted });
+    close();
+  }
+}
+</code>

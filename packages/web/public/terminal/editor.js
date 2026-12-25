@@ -4,6 +4,7 @@ import { apiFetch } from "./api.js";
 import { refreshLogs } from "./audit-log.js";
 import { parseIdelLine } from "../text/command-line.js";
 import { form } from "./dom.js";
+import { findMatches, nextMatch, replaceMatches, selectedMatch } from "../text/find.js";
 import { highlightPieces, languageForPath } from "../text/highlight.js";
 import { renderOutcome } from "./outcome.js";
 import { drawPieces } from "./markdown.js";
@@ -107,7 +108,7 @@ function renderInlineEditor(file, content, language) {
   matchInfo.className = "editor-match";
   matchInfo.textContent = "0/0";
   const prevMatch = editorButton("Prev");
-  const nextMatch = editorButton("Next");
+  const nextButton = editorButton("Next");
   const replaceOne = editorButton("Replace");
   const replaceAll = editorButton("All");
   const caseToggle = editorButton("Aa");
@@ -118,7 +119,7 @@ function renderInlineEditor(file, content, language) {
     replaceInput,
     matchInfo,
     prevMatch,
-    nextMatch,
+    nextButton,
     replaceOne,
     replaceAll,
     caseToggle,
@@ -358,30 +359,15 @@ function renderInlineEditor(file, content, language) {
     };
   }
 
-  function findMatches() {
+  function matchesNow() {
     const { query, caseSensitive } = currentFindQuery();
-    if (!query) return [];
-    const source = caseSensitive ? ta.value : ta.value.toLowerCase();
-    const needle = caseSensitive ? query : query.toLowerCase();
-    const matches = [];
-    let index = 0;
-    while (index <= source.length) {
-      const found = source.indexOf(needle, index);
-      if (found === -1) break;
-      matches.push({ start: found, end: found + query.length });
-      index = found + Math.max(query.length, 1);
-    }
-    return matches;
-  }
-
-  function selectedMatchIndex(matches) {
-    return matches.findIndex((m) => m.start === ta.selectionStart && m.end === ta.selectionEnd);
+    return findMatches(ta.value, query, caseSensitive);
   }
 
   function updateFindInfo() {
     if (findBar.hidden) return;
-    const matches = findMatches();
-    const idx = selectedMatchIndex(matches);
+    const matches = matchesNow();
+    const idx = selectedMatch(matches, ta.selectionStart, ta.selectionEnd);
     matchInfo.textContent = matches.length ? `${idx >= 0 ? idx + 1 : 0}/${matches.length}` : "0/0";
   }
 
@@ -401,38 +387,12 @@ function renderInlineEditor(file, content, language) {
   }
 
   function findNextMatch(reverse = false) {
-    const matches = findMatches();
-    if (!matches.length) {
-      updateFindInfo();
-      return;
-    }
-    const selected = selectedMatchIndex(matches);
-    let nextIndex;
-    if (selected >= 0) {
-      nextIndex = reverse
-        ? (selected - 1 + matches.length) % matches.length
-        : (selected + 1) % matches.length;
-    } else if (reverse) {
-      nextIndex = matches.findLastIndex((m) => m.start < ta.selectionStart);
-      if (nextIndex < 0) nextIndex = matches.length - 1;
-    } else {
-      nextIndex = matches.findIndex((m) => m.start >= ta.selectionEnd);
-      if (nextIndex < 0) nextIndex = 0;
-    }
-    selectMatch(matches[nextIndex]);
-  }
-
-  function selectedTextMatchesQuery() {
-    const { query, caseSensitive } = currentFindQuery();
-    if (!query || ta.selectionStart === ta.selectionEnd) return false;
-    const selected = ta.value.slice(ta.selectionStart, ta.selectionEnd);
-    return caseSensitive
-      ? selected === query
-      : selected.toLowerCase() === query.toLowerCase();
+    const matches = matchesNow();
+    selectMatch(matches[nextMatch(matches, ta.selectionStart, ta.selectionEnd, reverse)]);
   }
 
   function replaceCurrentMatch() {
-    if (!selectedTextMatchesQuery()) {
+    if (selectedMatch(matchesNow(), ta.selectionStart, ta.selectionEnd) < 0) {
       findNextMatch(false);
       return;
     }
@@ -444,20 +404,13 @@ function renderInlineEditor(file, content, language) {
   }
 
   function replaceEveryMatch() {
-    const matches = findMatches();
+    const matches = matchesNow();
     if (!matches.length) {
       updateFindInfo();
       return;
     }
-    let next = "";
-    let offset = 0;
-    for (const match of matches) {
-      next += ta.value.slice(offset, match.start) + replaceInput.value;
-      offset = match.end;
-    }
-    next += ta.value.slice(offset);
     ta.focus();
-    ta.setRangeText(next, 0, ta.value.length, "end");
+    ta.setRangeText(replaceMatches(ta.value, matches, replaceInput.value), 0, ta.value.length, "end");
     ta.dispatchEvent(new Event("input"));
   }
 
@@ -479,7 +432,7 @@ function renderInlineEditor(file, content, language) {
     }
   });
   prevMatch.addEventListener("click", () => findNextMatch(true));
-  nextMatch.addEventListener("click", () => findNextMatch(false));
+  nextButton.addEventListener("click", () => findNextMatch(false));
   replaceOne.addEventListener("click", replaceCurrentMatch);
   replaceAll.addEventListener("click", replaceEveryMatch);
   caseToggle.addEventListener("click", () => {

@@ -1,0 +1,124 @@
+<template>
+  <div data-jv-component="shell-sessions" class="panel-slot">
+    <j-dialog v-if="open" id="native-sessions-dialog" class="panel-cover" role="dialog" aria-modal="true" aria-labelledby="native-sessions-title" data-jvl-on-dismiss="close">
+      <j-dialog-panel class="native-sessions-dialog">
+        <div class="native-sessions-panel">
+          <div class="preferences-head">
+            <div>
+              <h2 id="native-sessions-title">Shell Sessions</h2>
+              <p>Running native shells in this IDEL server</p>
+            </div>
+            <j-button class="icon-btn" title="Close" aria-label="Close shell sessions" data-jvl-on-click="close">x</j-button>
+          </div>
+          <div class="native-sessions-actions">
+            <j-button class="editor-btn" id="native-sessions-refresh" data-jvl-on-click="refresh">Refresh</j-button>
+            <j-button class="editor-btn" id="native-sessions-close-all" :disabled="shells.size() == 0" data-jvl-on-click="endAll">Close All</j-button>
+          </div>
+          <div class="native-sessions-list" id="native-sessions-list">
+            <article v-for="shell in shells" :key="shell.id" class="native-session-item">
+              <div class="native-session-title"><span><code data-jv-text="shell.shell"></code></span><span :class="tabOf(shell.id) == '' ? 'palette-kind' : 'native-session-local'">{{ tabOf(shell.id) == '' ? 'server' : 'open tab' }}</span></div>
+              <div class="native-session-detail">{{ detail(shell) }}</div>
+              <div class="native-session-actions">
+                <j-button class="editor-btn" data-jvl-on-click="show(shell)">{{ tabOf(shell.id) == '' ? 'Attach' : 'Focus' }}</j-button>
+                <j-button v-if="tabOf(shell.id) != ''" class="editor-btn" data-jvl-on-click="restart(shell)">Restart</j-button>
+                <j-button class="editor-btn" data-jvl-on-click="end(shell)">Close</j-button>
+              </div>
+            </article>
+          </div>
+          <div v-if="shells.size() == 0" class="native-sessions-empty" id="native-sessions-empty">{{ empty }}</div>
+        </div>
+      </j-dialog-panel>
+    </j-dialog>
+  </div>
+</template>
+
+<code lang="java">
+import io.javelle.plugins.nativebridge.Json;
+import one.nextera.idel.components.npm.page.PageApi;
+import one.nextera.idel.components.npm.server.ServerApi;
+
+/** The native shells that run on the server, in a tab here or not. */
+@Component("shell-sessions")
+public final class ShellSessions {
+  @State private boolean open = false;
+  @State private List<Json> shells = [];
+  @State private String empty = "";
+
+  @OnMounted
+  public void begin() {
+    Composables.useEventBus("idel.open").on(event -> {
+      if (event.panel == "shell-sessions") { openPanel(); }
+    });
+    // The server needs a moment to end a shell.
+    Composables.useEventBus("idel.shells").on(event -> {
+      if (open) { Timers.setTimeout(() -> { refresh(); }, 250); }
+    });
+  }
+
+  public void openPanel() {
+    if (!Stores.use("session").get().nativeAvailable) {
+      say("Native shell sessions are disabled on this server.");
+      return;
+    }
+    shells = [];
+    empty = "Loading shell sessions...";
+    open = true;
+    refresh();
+  }
+
+  public void close() {
+    open = false;
+    Composables.useEventBus("idel.focus").emit({});
+  }
+
+  public void say(String text) { Composables.useEventBus("idel.line").emit({ "text": text, "cls": "err" }); }
+
+  public void refresh() {
+    ServerApi.call("GET", "/api/native/sessions", null, (status, found) -> {
+      shells = status == 200 ? found : [];
+      empty = status == 200 ? "No running native shell sessions." : "Could not load shell sessions.";
+      if (status != 200) { say("Shell sessions refresh failed: " + (found.error ? found.error : "HTTP " + status)); }
+    });
+  }
+
+  /** The tab a shell is shown in, or "". */
+  @Computed private String tabOf(String id) {
+    for (Json tab : Stores.use("session").get().tabs) {
+      if (tab.type == "native" && tab.session == id) { return tab.id; }
+    }
+    return "";
+  }
+
+  @Computed private String detail(Json shell) {
+    return (shell.cwd ? shell.cwd + " · " : "") + (shell.pid ? "pid " + shell.pid + " · " : "") + shell.cols + "x" + shell.rows
+        + (shell.startedAt ? " · started " + Clock.formatDateTime(shell.startedAt) : "");
+  }
+
+  public void show(Json shell) {
+    close();
+    Composables.useEventBus("idel.tab").emit({ "type": "native", "info": shell });
+  }
+
+  public void restart(Json shell) {
+    close();
+    Composables.useEventBus("idel.shell").emit({ "does": "restart", "tab": tabOf(shell.id) });
+  }
+
+  public void end(Json shell) {
+    String tab = tabOf(shell.id);
+    if (tab != "") {
+      Composables.useEventBus("idel.shell").emit({ "does": "stop", "tab": tab });
+      return;
+    }
+    ServerApi.call("POST", "/api/native/" + shell.id + "/close", {}, (status, reply) -> {
+      if (status != 200 && status != 404) { say("Close shell failed: " + (reply.error ? reply.error : "HTTP " + status)); }
+      Composables.useEventBus("idel.shells").emit({});
+    });
+  }
+
+  public void endAll() {
+    if (!PageApi.confirm("Close " + shells.size() + " native shell session(s)?")) { return; }
+    for (Json shell : shells) { end(shell); }
+  }
+}
+</code>
