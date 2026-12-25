@@ -69,7 +69,6 @@ public final class Shell {
 
   @OnMounted
   public void begin() {
-    if (!PageApi.isDrawn(tab.id + "-panel")) { return; }
     Composables.useEventBus("idel.shell").on(event -> {
       if (event.tab == tab.id) { act(event.does, event.text); }
     });

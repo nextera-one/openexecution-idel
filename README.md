@@ -215,7 +215,7 @@ pnpm ui            # builds the pages (needs Java 21) and opens http://127.0.0.1
 pnpm ui:classic    # the earlier screens; no Java needed
 ```
 
-The pages are a Javelle app in `packages/web-javelle`. The first build downloads the pinned Javelle tool (62 MB) and checks its SHA-256 before running it. Installed copies of IDEL contain the built pages and need no Java.
+The pages are a Javelle app in `packages/web-javelle`. The first build downloads the pinned Javelle tool (68 MB) and checks its SHA-256 before running it. Installed copies of IDEL contain the built pages and need no Java.
 
 **The classic screens.** The earlier version of the same terminal stays available. It uses the same server, address, and saved preferences, and passes the same browser tests.
 

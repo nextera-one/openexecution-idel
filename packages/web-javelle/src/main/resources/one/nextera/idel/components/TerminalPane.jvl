@@ -39,7 +39,6 @@ public final class TerminalPane {
 
   @OnMounted
   public void begin() {
-    if (!PageApi.isDrawn(tab.id + "-panel")) { return; }
     Composables.useEventBus("idel.submit").on(event -> { if (mine(event)) { submit(event.text); } });
     Composables.useEventBus("idel.workflow").on(event -> { if (mine(event) && !session().running) { runSaved(event, true); } });
     Composables.useEventBus("idel.line").on(event -> { if (mine(event)) { line(event.text, event.cls); } });
@@ -318,7 +317,7 @@ public final class TerminalPane {
 
   // Saved workflows
 
-  @Computed private List<Json> workflows() { return TextApi.readWorkflows(PageApi.saved("idel.workflows", "")); }
+  @Computed private List<Json> workflows() { return TextApi.readWorkflows(LocalStorage.get("idel.workflows", "")); }
 
   public void keepWorkflows(List<Json> next) {
     Json text = next;

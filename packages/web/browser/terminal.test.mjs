@@ -171,7 +171,7 @@ describe("web terminal", { concurrency: 4 }, () => {
     await page.waitForFunction(() => document.getElementById("input").value === "");
     assert.equal(await pressed(), 1);
     // On a Mac the key copies nothing, so it empties the line even with text selected.
-    await page.evaluate(() => Object.defineProperty(navigator, "platform", { value: "MacIntel" }));
+    await page.evaluate(() => void Object.defineProperty(navigator, "platform", { value: "MacIntel" }));
     await input.fill("show.path");
     await page.keyboard.press("ControlOrMeta+a");
     await page.keyboard.press("Control+c");

@@ -62,7 +62,6 @@ public final class FileEditor {
 
   @OnMounted
   public void begin() {
-    if (!PageApi.isDrawn(tab.id + "-panel")) { return; }
     PageApi.whenDrawn(field(), () -> {
       PageApi.scrollWith(tab.id + "-colors", field());
       fill(tab.content, tab.language);

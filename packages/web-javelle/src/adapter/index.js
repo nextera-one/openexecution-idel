@@ -78,8 +78,6 @@ globalThis.PageApi = {
     applyTerminalEffect(effect);
     later(() => screens.forEach((screen) => screen.restyle()));
   },
-  /** Javelle 1.0.3 starts a part again, outside the page, when its tab closes. */
-  isDrawn: (id) => byId(id) !== null,
   /** Calls back once a field of a new part has been drawn. */
   whenDrawn(id, then) {
     if (byId(id)) then();
@@ -158,8 +156,6 @@ globalThis.PageApi = {
     later(() => from?.focus());
     if (text !== null) answered(text);
   },
-  /** What the browser has saved. Javelle 1.0.3 has a function for it that forgets the fallback. */
-  saved: (key, fallback) => localStorage.getItem(key) ?? fallback,
   copy: (text, then) => navigator.clipboard.writeText(text).then(() => then(true), () => then(false)),
 };
 
