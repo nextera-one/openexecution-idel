@@ -42,13 +42,9 @@ export function queueNativePaste(tab, text) {
 }
 
 export function openPasteConfirmDialog(tab, text) {
-  if (!tab?.id) return;
+  if (!tab?.id || !pasteConfirmDialog) return;
   pendingNativePaste = { tabId: tab.id, text: String(text ?? "") };
   if (pasteConfirmPreview) pasteConfirmPreview.textContent = pastePreview(pendingNativePaste.text);
-  if (!pasteConfirmDialog) {
-    if (confirm("Paste this text into the native shell?")) confirmNativePaste();
-    return;
-  }
   if (typeof pasteConfirmDialog.showModal === "function") pasteConfirmDialog.showModal();
   else pasteConfirmDialog.setAttribute("open", "");
   pasteConfirmRun?.focus();

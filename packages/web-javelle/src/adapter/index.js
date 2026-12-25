@@ -43,9 +43,9 @@ const byId = (id) => {
 };
 /** After the redraw that follows every Java method, but before the next key. */
 const later = queueMicrotask;
-/** Whether an element may take the focus: one outside an open dialog may not. */
+/** Whether an element may take the focus: one outside the topmost open dialog may not. */
 const reachable = (element) => {
-  const dialog = document.querySelector("j-dialog");
+  const dialog = [...document.querySelectorAll("j-dialog")].at(-1);
   return element && (!dialog || dialog.contains(element));
 };
 
@@ -57,6 +57,9 @@ function codeColors() {
   }
   return sheet;
 }
+
+let question;
+let showQuestion;
 
 globalThis.PageApi = {
   hold: (event) => event.preventDefault(),
@@ -140,9 +143,21 @@ globalThis.PageApi = {
   },
   isWider: (id, other, margin) => byId(id).offsetWidth > byId(other).clientWidth - margin,
   isNarrow: () => innerWidth <= 520,
-  confirm: (question) => confirm(question),
-  /** The answer, or null if there is none. */
-  ask: (question, suggestion) => prompt(question, suggestion),
+  /**
+   * Ask { title, text, yes } in panels/Question.jvl, because the desktop app has no
+   * prompt() and VS Code panels no confirm(). With a `value` there is a field to change
+   * it in. `then` gets the text of the field, and is not called after a no.
+   */
+  ask(details, then) {
+    question = { answered: then, from: document.activeElement };
+    showQuestion(details);
+  },
+  onAsk: (show) => { showQuestion = show; },
+  answer(text) {
+    const { answered, from } = question;
+    later(() => from?.focus());
+    if (text !== null) answered(text);
+  },
   /** What the browser has saved. Javelle 1.0.3 has a function for it that forgets the fallback. */
   saved: (key, fallback) => localStorage.getItem(key) ?? fallback,
   copy: (text, then) => navigator.clipboard.writeText(text).then(() => then(true), () => then(false)),

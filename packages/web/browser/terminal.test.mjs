@@ -289,6 +289,13 @@ describe("web terminal", { concurrency: 4 }, () => {
     await page.getByRole("button", { name: "Save", exact: true }).click();
     for (let tries = 0; tries < 50 && (await readFile(join(cwd, "note.txt"), "utf8")) !== "after\n"; tries++) await page.waitForTimeout(50);
     assert.equal(await readFile(join(cwd, "note.txt"), "utf8"), "after\n");
+    await page.getByRole("button", { name: "Save As", exact: true }).click();
+    const path = page.locator("#question-text");
+    assert.equal(await path.inputValue(), "note.txt");
+    await path.fill("copy.txt");
+    await path.press("Enter");
+    await visible(page.getByRole("tab", { name: "copy.txt" }));
+    assert.equal(await readFile(join(cwd, "copy.txt"), "utf8"), "after\n");
   });
 
   check("finds, replaces and undoes in the editor", { files: { "note.txt": "one two\nOne three\n" } }, async ({ page, run }) => {
@@ -318,18 +325,28 @@ describe("web terminal", { concurrency: 4 }, () => {
     await page.keyboard.press("Escape");
     await hidden(page.locator("#page-reload-dialog"));
     assert.equal(await editor.inputValue(), "after\n");
-    const questions = [];
-    const answer = (yes) => page.once("dialog", async (dialog) => {
-      questions.push(dialog.message());
-      await (yes ? dialog.accept() : dialog.dismiss());
-    });
-    answer(false);
+    const question = page.locator("#question-dialog");
+    const asked = (title) => visible(question.getByRole("heading", { name: title }));
+    await page.getByRole("button", { name: "Reload", exact: true }).click();
+    await asked("Discard unsaved changes to note.txt?");
+    await page.click("#question-no");
+    await hidden(question);
     await page.getByRole("button", { name: "Close note.txt" }).click();
+    await asked("Close note.txt without saving?");
+    await page.keyboard.press("Escape");
+    await hidden(question);
     assert.equal(await editor.inputValue(), "after\n");
-    answer(true);
+    await page.getByRole("button", { name: "Reload", exact: true }).click();
+    await page.click("#question-yes");
+    await visible(page.locator(".editor-status:visible", { hasText: "reloaded" }));
+    assert.equal(await editor.inputValue(), "before\n");
+    await editor.fill("after\n");
     await page.getByRole("button", { name: "Close note.txt" }).click();
+    await asked("Close note.txt without saving?");
+    assert.equal(await page.evaluate(() => document.activeElement.id), "question-yes");
+    await page.click("#question-yes");
+    await hidden(question);
     await visible(input);
-    assert.deepEqual(questions, ["Close note.txt without saving?", "Close note.txt without saving?"]);
   });
 
   check("saves the terminal as an image", {}, async ({ page, run, results }) => {
@@ -676,5 +693,29 @@ describe("native shell", { skip: process.platform === "win32" && "needs a POSIX 
     await page.locator(".tab-close").last().click();
     await visible(page.locator("#input"));
     assert.equal(await page.getByRole("tab").count(), 1);
+
+    const question = page.locator("#question-dialog");
+    const ended = page.locator(".native-status-pill.exited:visible");
+    await page.click("#new-native-terminal");
+    await page.locator(".native-status-pill.running:visible").waitFor();
+    await page.getByRole("button", { name: "Kill", exact: true }).click();
+    await page.click("#question-no");
+    await hidden(question);
+    await visible(page.locator(".native-status-pill.running:visible"));
+    await page.getByRole("button", { name: "Kill", exact: true }).click();
+    await page.click("#question-yes");
+    await ended.waitFor();
+    await page.getByRole("button", { name: "Restart", exact: true }).click();
+    await page.locator(".native-status-pill.running:visible").waitFor();
+    await page.getByRole("button", { name: "Sessions", exact: true }).click();
+    await visible(listed.filter({ hasText: "open tab" }));
+    await page.click("#native-sessions-close-all");
+    await visible(question.getByRole("heading", { name: "Close 1 native shell session(s)?" }));
+    await page.keyboard.press("Escape");
+    await hidden(question);
+    await visible(page.locator("#native-sessions-dialog"));
+    await page.click("#native-sessions-close-all");
+    await page.click("#question-yes");
+    await visible(page.locator("#native-sessions-empty", { hasText: "No running" }));
   });
 });

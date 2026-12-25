@@ -10,6 +10,7 @@ import {
   shutdownNativeSession,
 } from "./native-terminal.js";
 import { lineNode } from "./output.js";
+import { ask } from "./question.js";
 import { shared } from "./state.js";
 
 const initialOutput = $("output");
@@ -103,12 +104,19 @@ export function switchTab(id) {
   focusActiveInput();
 }
 
-export function closeTab(tab) {
+export async function closeTab(tab) {
   if (!tab) return;
   if (tab.type === "terminal" && tabs.filter((candidate) => candidate.type === "terminal").length === 1) {
     return;
   }
-  if (tab.type === "editor" && tab.dirty && !confirm(`Close ${tab.title} without saving?`)) return;
+  if (tab.type === "editor" && tab.dirty) {
+    const agreed = await ask({
+      title: `Close ${tab.title} without saving?`,
+      text: "What changed since the last save is lost.",
+      yes: "Close without saving",
+    });
+    if (agreed === null) return;
+  }
   if (tab.type === "native") void shutdownNativeSession(tab, { requestServer: true, dispose: true });
   const index = tabs.findIndex((candidate) => candidate.id === tab.id);
   if (index === -1) return;
@@ -168,7 +176,7 @@ export function renderTabs() {
       close.setAttribute("aria-label", `Close ${tab.title}`);
       close.addEventListener("click", (e) => {
         e.stopPropagation();
-        closeTab(tab);
+        void closeTab(tab);
       });
       btn.appendChild(close);
     }
@@ -189,7 +197,7 @@ function handleWorkspaceTabKey(event, tab) {
   else if (event.key === "Enter" || event.key === " ") target = tab;
   else if (event.key === "Delete") {
     event.preventDefault();
-    closeTab(tab);
+    void closeTab(tab);
     return;
   } else return;
   event.preventDefault();

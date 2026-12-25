@@ -148,9 +148,9 @@ public final class FileEditor {
   public void save() { saveTo(tab.title); }
 
   public void saveAs() {
-    String path = PageApi.ask("Save as", tab.title);
-    if (path == null) { return; }
-    if (path.trim() == "") { say("Editor save failed: file path is required"); } else { saveTo(path.trim()); }
+    PageApi.ask({ "title": "Save as", "text": "Path of the file, from the workspace folder", "yes": "Save", "value": tab.title }, path -> {
+      if (path.trim() == "") { say("Editor save failed: file path is required"); } else { saveTo(path.trim()); }
+    });
   }
 
   public void saveTo(String path) {
@@ -171,6 +171,7 @@ public final class FileEditor {
         clean = saving;
         language = TextApi.languageForPath(path);
         check();
+        Stores.use("session").set(Stores.use("session").get());
       } else {
         progress = "save blocked";
         Composables.useEventBus("idel.outcome").emit({ "outcome": reply });
@@ -180,7 +181,15 @@ public final class FileEditor {
   }
 
   public void reload() {
-    if (content != clean && !PageApi.confirm("Discard unsaved changes to " + tab.title + "?")) { return; }
+    if (content == clean) {
+      load();
+      return;
+    }
+    String title = "Discard unsaved changes to " + tab.title + "?";
+    PageApi.ask({ "title": title, "text": "The file is opened again as it was last saved.", "yes": "Discard" }, agreed -> { load(); });
+  }
+
+  public void load() {
     progress = "loading";
     ServerApi.call("POST", "/api/editor/open", { "file": tab.title }, (status, reply) -> {
       if (status != 200) {

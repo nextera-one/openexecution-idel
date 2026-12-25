@@ -102,7 +102,9 @@ public final class Shell {
     if (does == "copy") { copy(); }
     if (does == "screenshot") { Composables.useEventBus("idel.open").emit({ "panel": "screenshot", "tab": tab.id }); }
     if (does == "interrupt" || does == "terminate") { signal(does); }
-    if (does == "kill" && PageApi.confirm("Force kill this native shell session?")) { signal(does); }
+    if (does == "kill") {
+      PageApi.ask({ "title": "Force kill this native shell session?", "text": "Its programs end at once and cannot save anything.", "yes": "Force kill" }, agreed -> { signal("kill"); });
+    }
     if (does == "sessions") { Composables.useEventBus("idel.open").emit({ "panel": "shell-sessions" }); }
     if (does == "restart") { restart(); }
     if (does == "close") { Composables.useEventBus("idel.close").emit({ "tab": tab.id }); }

@@ -17,6 +17,7 @@ import {
   scheduleNativeSessionsRefresh,
 } from "./native-sessions.js";
 import { line, paneLine } from "./output.js";
+import { ask } from "./question.js";
 import { openScreenshotDialog } from "./screenshot.js";
 import { openShellScreen } from "./shell-screen.js";
 import { shared } from "./state.js";
@@ -120,13 +121,11 @@ function buildNativeToolbar(tab) {
   interrupt.title = "Send SIGINT / Ctrl+C";
   const terminate = nativeToolbarButton("Term", () => void sendNativeSignal(tab, "terminate", terminate));
   terminate.title = "Send SIGTERM";
-  const kill = nativeToolbarButton("Kill", () => {
-    if (confirm("Force kill this native shell session?")) void sendNativeSignal(tab, "kill", kill);
-  });
+  const kill = nativeToolbarButton("Kill", () => void killNativeShell(tab, kill));
   kill.title = "Send SIGKILL";
   const sessions = nativeToolbarButton("Sessions", () => void openNativeSessionsDialog());
   const restart = nativeToolbarButton("Restart", () => void restartNativeTerminal(tab));
-  const close = nativeToolbarButton("Close", () => closeTab(tab));
+  const close = nativeToolbarButton("Close", () => void closeTab(tab));
   toolbar.append(title, meta, spacer, status, copy, shot, interrupt, terminate, kill, sessions, restart, close);
   tab.native.toolbar = toolbar;
   tab.native.toolbarTitle = title;
@@ -596,6 +595,15 @@ export async function shutdownNativeSession(tab, options = {}) {
   }
   scheduleNativeSessionsRefresh();
   return true;
+}
+
+export async function killNativeShell(tab, button) {
+  const agreed = await ask({
+    title: "Force kill this native shell session?",
+    text: "Its programs end at once and cannot save anything.",
+    yes: "Force kill",
+  });
+  if (agreed !== null) await sendNativeSignal(tab, "kill", button);
 }
 
 export async function restartNativeTerminal(tab) {

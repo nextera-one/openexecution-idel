@@ -42,6 +42,7 @@
     <j-component src="one/nextera/idel/panels/Screenshot.jvl"></j-component>
     <j-component src="one/nextera/idel/panels/PasteCheck.jvl"></j-component>
     <j-component src="one/nextera/idel/panels/LeaveCheck.jvl"></j-component>
+    <j-component src="one/nextera/idel/panels/Question.jvl"></j-component>
   </j-page>
 </template>
 
@@ -192,7 +193,15 @@ public final class TerminalPage {
 
   public void close(Json tab) {
     if (!canClose(tab)) { return; }
-    if (tab.type == "editor" && tab.dirty && !PageApi.confirm("Close " + tab.title + " without saving?")) { return; }
+    if (tab.type == "editor" && tab.dirty) {
+      String title = "Close " + tab.title + " without saving?";
+      PageApi.ask({ "title": title, "text": "What changed since the last save is lost.", "yes": "Close without saving" }, agreed -> { remove(tab); });
+      return;
+    }
+    remove(tab);
+  }
+
+  public void remove(Json tab) {
     if (tab.type == "native") { Composables.useEventBus("idel.shell").emit({ "does": "end", "tab": tab.id }); }
     Json next = session();
     List<Json> left = [];

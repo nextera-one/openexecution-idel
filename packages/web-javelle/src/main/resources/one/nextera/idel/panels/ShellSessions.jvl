@@ -117,8 +117,10 @@ public final class ShellSessions {
   }
 
   public void endAll() {
-    if (!PageApi.confirm("Close " + shells.size() + " native shell session(s)?")) { return; }
-    for (Json shell : shells) { end(shell); }
+    String title = "Close " + shells.size() + " native shell session(s)?";
+    PageApi.ask({ "title": title, "text": "The programs that run in them end.", "yes": "Close all" }, agreed -> {
+      for (Json shell : shells) { end(shell); }
+    });
   }
 }
 </code>

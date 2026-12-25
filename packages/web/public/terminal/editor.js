@@ -9,6 +9,7 @@ import { languageForPath } from "../text/highlight.js";
 import { renderOutcome } from "./outcome.js";
 import { drawEditorText } from "./editor-colors.js";
 import { line } from "./output.js";
+import { ask } from "./question.js";
 import { shared } from "./state.js";
 import { closeTab, renderTabs, switchTab, tabs } from "./tabs.js";
 
@@ -258,13 +259,20 @@ function renderInlineEditor(file, content, language) {
   }
 
   async function saveEditorAs() {
-    const next = prompt("Save as", state.file);
+    const next = await ask({ title: "Save as", text: "Path of the file, from the workspace folder", yes: "Save", value: state.file });
     if (next === null) return;
     await saveEditorBuffer(next);
   }
 
   async function reloadEditorBuffer() {
-    if (ta.value !== state.clean && !confirm(`Discard unsaved changes to ${state.file}?`)) return;
+    if (ta.value !== state.clean) {
+      const agreed = await ask({
+        title: `Discard unsaved changes to ${state.file}?`,
+        text: "The file is opened again as it was last saved.",
+        yes: "Discard",
+      });
+      if (agreed === null) return;
+    }
     status.textContent = "loading";
     try {
       const res = await apiFetch("/api/editor/open", {
@@ -289,7 +297,7 @@ function renderInlineEditor(file, content, language) {
   }
 
   function closeEditor() {
-    closeTab(tab);
+    void closeTab(tab);
   }
 
   function resetHistory(value) {

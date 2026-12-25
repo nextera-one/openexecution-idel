@@ -46,11 +46,7 @@ export function initPageRefreshGuard() {
 }
 
 function openPageReloadDialog() {
-  if (!pageReloadDialog) {
-    if (confirm(PAGE_EXIT_MESSAGE)) confirmPageReload();
-    return;
-  }
-  if (pageReloadDialog.open) return;
+  if (!pageReloadDialog || pageReloadDialog.open) return;
   if (typeof pageReloadDialog.showModal === "function") pageReloadDialog.showModal();
   else pageReloadDialog.setAttribute("open", "");
   pageReloadConfirm?.focus();

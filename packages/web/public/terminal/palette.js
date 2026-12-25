@@ -11,6 +11,7 @@ import {
   copyNativeTerminal,
   createNativeTerminalTab,
   restartNativeTerminal,
+  killNativeShell,
   sendNativeSignal,
 } from "./native-terminal.js";
 import { openPreferences } from "./preferences.js";
@@ -108,11 +109,9 @@ function buildPaletteItems(query) {
       paletteAction("Screenshot active shell", "Workspace", "Open screenshot options for this native shell", () => openScreenshotDialog(active.pane)),
       paletteAction("Interrupt active shell", "Workspace", "Send Ctrl+C / SIGINT to the native shell", () => void sendNativeSignal(active, "interrupt", null)),
       paletteAction("Terminate active shell", "Workspace", "Send SIGTERM to the native shell", () => void sendNativeSignal(active, "terminate", null)),
-      paletteAction("Kill active shell", "Workspace", "Send SIGKILL to the native shell", () => {
-        if (confirm("Force kill this native shell session?")) void sendNativeSignal(active, "kill", null);
-      }),
+      paletteAction("Kill active shell", "Workspace", "Send SIGKILL to the native shell", () => void killNativeShell(active, null)),
       paletteAction("Restart active shell", "Workspace", "Stop this shell and start a fresh one in the same tab", () => void restartNativeTerminal(active)),
-      paletteAction("Close active shell", "Workspace", "Close this native shell tab", () => closeTab(active)),
+      paletteAction("Close active shell", "Workspace", "Close this native shell tab", () => void closeTab(active)),
     );
   }
   if (input.value.trim()) {

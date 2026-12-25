@@ -1,0 +1,61 @@
+<template>
+  <div data-jv-component="question" class="panel-slot">
+    <j-dialog v-if="open" id="question-dialog" class="panel-cover" role="dialog" aria-modal="true" aria-labelledby="question-title" aria-describedby="question-copy" data-jvl-on-dismiss="answer(false)">
+      <j-dialog-panel class="page-reload-dialog">
+        <div class="preferences-panel">
+          <div class="preferences-head">
+            <h2 id="question-title">{{ asked.title }}</h2>
+            <j-button class="icon-btn" title="Cancel" aria-label="Cancel" data-jvl-on-click="answer(false)">x</j-button>
+          </div>
+          <section class="page-reload-body">
+            <p id="question-copy">{{ asked.text }}</p>
+            <div v-if="typing" class="connect-field question-field">
+              <j-input id="question-text" aria-labelledby="question-title" autocomplete="off" spellcheck="false" v-model="typed" data-jvl-on-keydown="key($event)"></j-input>
+            </div>
+          </section>
+          <div class="page-reload-actions">
+            <j-button class="editor-btn" id="question-no" data-jvl-on-click="answer(false)">Cancel</j-button>
+            <j-button :class="typing ? 'editor-btn' : 'editor-btn page-reload-confirm'" id="question-yes" data-jvl-on-click="answer(true)">{{ asked.yes }}</j-button>
+          </div>
+        </div>
+      </j-dialog-panel>
+    </j-dialog>
+  </div>
+</template>
+
+<code lang="java">
+import io.javelle.plugins.nativebridge.Json;
+import one.nextera.idel.components.npm.page.PageApi;
+
+/** Shows the questions of PageApi.ask: with a yes, or with a text to type. */
+@Component("question")
+public final class Question {
+  @State private boolean open = false;
+  @State private Json asked = { "title": "", "text": "", "yes": "" };
+  @State private boolean typing = false;
+  @State private String typed = "";
+
+  @OnMounted
+  public void begin() {
+    PageApi.onAsk(question -> {
+      asked = question;
+      typing = question.value != null;
+      typed = typing ? question.value : "";
+      open = true;
+      if (typing) { PageApi.select("question-text"); } else { PageApi.focus("question-yes"); }
+    });
+  }
+
+  public void key(Object event) {
+    if (event.key == "Enter") {
+      PageApi.hold(event);
+      answer(true);
+    }
+  }
+
+  public void answer(boolean yes) {
+    open = false;
+    PageApi.answer(yes ? typed : null);
+  }
+}
+</code>

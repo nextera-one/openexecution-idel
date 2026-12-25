@@ -2777,6 +2777,12 @@ body.logs-hidden .term-side {
   font-size: 0.86rem;
   line-height: 1.5;
 }
+.question-field {
+  margin-top: 0.75rem;
+}
+.question-field[hidden] {
+  display: none;
+}
 .page-reload-actions {
   display: flex;
   flex-wrap: wrap;

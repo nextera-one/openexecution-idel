@@ -1751,6 +1751,32 @@ export IDEL_AI_PROVIDER=openai</code></pre>
     </dialog>
 
     <dialog
+      class="page-reload-dialog"
+      id="question-dialog"
+      aria-labelledby="question-title"
+      aria-describedby="question-copy"
+    >
+      <div class="preferences-panel">
+        <div class="preferences-head">
+          <h2 id="question-title"></h2>
+          <button class="icon-btn" id="question-no-x" type="button" title="Cancel" aria-label="Cancel">
+            x
+          </button>
+        </div>
+        <section class="page-reload-body">
+          <p id="question-copy"></p>
+          <div class="connect-field question-field">
+            <input id="question-text" aria-labelledby="question-title" autocomplete="off" spellcheck="false" />
+          </div>
+        </section>
+        <div class="page-reload-actions">
+          <button class="editor-btn" id="question-no" type="button">Cancel</button>
+          <button class="editor-btn page-reload-confirm" id="question-yes" type="button"></button>
+        </div>
+      </div>
+    </dialog>
+
+    <dialog
       class="paste-confirm-dialog"
       id="paste-confirm-dialog"
       aria-labelledby="paste-confirm-title"

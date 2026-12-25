@@ -10,6 +10,7 @@ import {
   updateNativeShellUi,
 } from "./native-terminal.js";
 import { line } from "./output.js";
+import { ask } from "./question.js";
 import { shared } from "./state.js";
 import { switchTab, tabs } from "./tabs.js";
 import { workflowButton } from "./workflows.js";
@@ -204,7 +205,12 @@ async function closeAllNativeSessions() {
     renderNativeSessions([]);
     return;
   }
-  if (!confirm(`Close ${sessions.length} native shell session(s)?`)) return;
+  const agreed = await ask({
+    title: `Close ${sessions.length} native shell session(s)?`,
+    text: "The programs that run in them end.",
+    yes: "Close all",
+  });
+  if (agreed === null) return;
   await Promise.all(sessions.map((session) => closeNativeSessionId(session.id)));
   await refreshNativeSessionsDialog();
 }

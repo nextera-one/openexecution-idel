@@ -9,6 +9,7 @@
     "packages/vscode-idel-language/lib/**"
   ],
   "rules": {
+    "eslint/no-alert": "error",
     "eslint/no-control-regex": "off",
     "eslint/no-undef": "error",
     "eslint/preserve-caught-error": "error",
