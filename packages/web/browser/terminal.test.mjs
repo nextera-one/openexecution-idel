@@ -134,10 +134,10 @@ describe("web terminal", { concurrency: 4 }, () => {
     const steps = () => page.locator(".term-output .line", { hasText: /batch \d+\/30>/ }).evaluateAll((lines) => lines.map((line) => Number(/\d+/.exec(line.textContent)[0])));
     const from = (first, last) => Array.from({ length: last - first + 1 }, (_, index) => first + index);
     await page.click("#batch-toggle");
-    await input.fill(Array(30).fill("show.path").join("\n"));
+    // IDEL runs this command itself. One that starts a program takes Windows up to a second each time.
+    await input.fill(Array(30).fill("wait.time seconds=0").join("\n"));
     await input.press("Control+Enter");
-    // In thirds, because every step starts a program, which takes Windows about half a second.
-    for (const last of [9, 19, 29]) await visible(results.nth(last));
+    await visible(results.nth(29));
     assert.deepEqual(await steps(), from(1, 30));
     // The newest result is in view, not below the edge.
     await page.waitForFunction(() => {
