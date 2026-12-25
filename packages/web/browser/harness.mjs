@@ -1,9 +1,9 @@
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { chromium } from "playwright-core";
+import { chromium, firefox } from "playwright-core";
 
 import { OpenLogWriter } from "@openexecution/openlogs";
 import { defaultPolicy } from "@openexecution/policy";
@@ -18,9 +18,22 @@ const pages = process.env.IDEL_TEST_PAGES
   ? resolve(process.env.IDEL_TEST_PAGES)
   : fileURLToPath(new URL("../public", import.meta.url));
 
-/** Chrome from IDEL_TEST_BROWSER, or the one installed on this machine. */
-export function launchBrowser() {
+const inFirefox = () => /^firefox/i.test(basename(process.env.IDEL_TEST_BROWSER ?? ""));
+/** What Firefox calls a finger. It has one kind of pointer for all its pages. */
+const COARSE = 1;
+
+/** Chrome or Firefox from IDEL_TEST_BROWSER, or the Chrome installed on this machine. */
+export function launchBrowser({ touch = false } = {}) {
   const executablePath = process.env.IDEL_TEST_BROWSER;
+  if (inFirefox()) {
+    // A Firefox as Mozilla ships it. The first setting and the variable keep it off the network.
+    const firefoxUserPrefs = {
+      "services.settings.server": "data:,#none/v1",
+      ...(touch ? { "ui.primaryPointerCapabilities": COARSE, "ui.allPointerCapabilities": COARSE } : {}),
+    };
+    const env = { ...process.env, MOZ_REMOTE_SETTINGS_DEVTOOLS: "1" };
+    return firefox.launch({ channel: "moz-firefox", executablePath, env, firefoxUserPrefs });
+  }
   return chromium.launch(executablePath ? { executablePath } : { channel: "chrome" });
 }
 
@@ -48,10 +61,12 @@ export async function openTerminal(browser, options = {}) {
     ...(agent ? { agents: { default: "claude-code", providers: { "claude-code": () => agent } } } : {}),
   });
 
+  const ownBrowser = contextOptions?.hasTouch && inFirefox() ? await launchBrowser({ touch: true }) : undefined;
   let context;
   /** Everything that would keep the test run alive, and the workspace. */
   const close = async () => {
     await context?.close();
+    await ownBrowser?.close();
     await server.close();
     // The shell's exit is logged a moment after the server closes.
     await rm(cwd, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
@@ -59,8 +74,11 @@ export async function openTerminal(browser, options = {}) {
   const problems = [];
   let page;
   try {
-    context = await browser.newContext({ viewport: { width: 1280, height: 800 }, ...contextOptions });
-    await context.addInitScript(() => localStorage.setItem("idel.setup.dismissed", "1"));
+    context = await (ownBrowser ?? browser).newContext({ viewport: { width: 1280, height: 800 }, ...contextOptions });
+    // Firefox runs this on the blank first page too, which has no storage.
+    await context.addInitScript(() => {
+      if (location.protocol === "http:") localStorage.setItem("idel.setup.dismissed", "1");
+    });
     page = await context.newPage();
     page.on("pageerror", (error) => problems.push(error.stack ?? error.message));
     page.on("console", (message) => {

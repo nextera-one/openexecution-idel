@@ -319,14 +319,16 @@ public final class CommandBox {
 
   public void key(Object event) {
     boolean control = event.ctrlKey && !event.metaKey && !event.altKey;
+    String letter = event.key.toLowerCase();
     boolean listed = completions.size() > 0;
-    if (control && event.key == "b") {
+    if (control && letter == "b") {
       PageApi.hold(event);
       if (!event.repeat) { toggleBatch(); }
       return;
     }
-    if (control && event.key == "c") {
-      if (typed == "" && !listed) { return; }
+    if (control && letter == "c") {
+      // With text selected, the key copies as everywhere else.
+      if (typed == "" && !listed || PageApi.cursor("input") != PageApi.selectionEnd("input")) { return; }
       PageApi.hold(event);
       setLine("");
       Composables.useEventBus("idel.line").emit({ "text": "^C", "cls": "muted" });
@@ -355,7 +357,7 @@ public final class CommandBox {
       return;
     }
     Json best = shownSuggestion();
-    if ((event.key == "ArrowRight" || event.key == "End" || control && event.key == "e") && !event.shiftKey) {
+    if ((event.key == "ArrowRight" || event.key == "End" || control && letter == "e") && !event.shiftKey) {
       if (best == null || !best.command.startsWith(typed)) { return; }
       PageApi.hold(event);
       setLine(best.command);

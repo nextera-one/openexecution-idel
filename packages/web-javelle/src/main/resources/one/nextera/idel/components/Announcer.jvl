@@ -1,0 +1,16 @@
+<template>
+  <div data-jv-component="announcer" class="sr-only" id="terminal-announcer" role="status" aria-live="polite">{{ said }}</div>
+</template>
+
+<code lang="java">
+/** Tells screen readers about new output. A part of its own, so that the page is not redrawn for it. */
+@Component("announcer")
+public final class Announcer {
+  @State private String said = "";
+
+  @OnMounted
+  public void begin() {
+    Composables.useEventBus("idel.announce").on(event -> { said = event.text; });
+  }
+}
+</code>

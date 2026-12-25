@@ -69,6 +69,18 @@ export function highlightPieces(code, language) {
   return code ? [{ text: code, cls: "" }] : [];
 }
 
+/** The pieces of every line, without the line breaks. */
+export function highlightLines(code, language) {
+  const lines = [[]];
+  for (const { text, cls } of highlightPieces(code, language)) {
+    for (const [index, part] of text.split("\n").entries()) {
+      if (index > 0) lines.push([]);
+      if (part) lines.at(-1).push({ text: part, cls });
+    }
+  }
+  return lines;
+}
+
 function highlightJson(code) {
   const rules = [
     {

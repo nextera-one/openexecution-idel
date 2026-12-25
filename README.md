@@ -656,7 +656,7 @@ pnpm check:package  # bundled OpenLogs package + self-contained CLI deploy artif
 
 Coverage spans the parser (quoting/booleans/paths), registry schema validation, the safety engine (root/home/device/symlink/empty-target/glob cases), policy evaluation (all five actions plus the CRITICAL floor), POSIX and PowerShell plan snapshots, OpenLogs redaction, end-to-end runtime flows (including commands refused when their audit record cannot be written), the agent loop on **both** providers — the API/SDK path (multi-turn tool use, max-steps cap, tool-error recovery, API-error handling, per-call approval gate) and the subscription/`claude`-CLI path (a fake spawn driving multi-round plans, block enforcement, real-run approval, non-JSON fallback) — provider selection precedence, `idel learn` (fail-closed validation, hostile-name rejection, and test round-tripping through a real runtime), and the HTTP server (static serving, traversal guard, registry-id validation, injected-agent SSE, and the real-run approval round-trip). Destructive tests run only in temp directories.
 
-The browser tests use the installed Chrome; set `IDEL_TEST_BROWSER` to the path of another Chromium-based browser.
+The browser tests use the installed Chrome; set `IDEL_TEST_BROWSER` to the path of another Chromium-based browser or of Firefox.
 
 ---
 

@@ -337,6 +337,8 @@ export function initInput() {
       return;
     }
     if (e.ctrlKey && !e.metaKey && e.key.toLowerCase() === "c") {
+      // With text selected, the key copies as everywhere else.
+      if (input.selectionStart !== input.selectionEnd) return;
       if (input.value.length > 0 || !completionsEl.hidden) {
         e.preventDefault();
         input.value = "";
@@ -373,7 +375,7 @@ export function initInput() {
       updateCompletionSelection();
       return;
     }
-    if ((e.key === "ArrowRight" || e.key === "End" || (e.ctrlKey && e.key === "e")) && !e.shiftKey && acceptGhost()) {
+    if ((e.key === "ArrowRight" || e.key === "End" || (e.ctrlKey && e.key.toLowerCase() === "e")) && !e.shiftKey && acceptGhost()) {
       e.preventDefault();
       return;
     }

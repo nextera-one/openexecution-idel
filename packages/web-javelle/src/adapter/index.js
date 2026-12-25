@@ -11,6 +11,7 @@ import {
   readBootstrapApiToken,
   readServerEvents,
 } from "@openexecution/web/public/api-client.js";
+import { drawEditorText } from "@openexecution/web/public/terminal/editor-colors.js";
 import { applyTerminalEffect } from "@openexecution/web/public/terminal/effects.js";
 import { openShellScreen } from "@openexecution/web/public/terminal/shell-screen.js";
 import { copyImage, downloadImage, drawTextImage, linesOfTerminal } from "@openexecution/web/public/terminal/text-image.js";
@@ -48,6 +49,15 @@ const reachable = (element) => {
   return element && (!dialog || dialog.contains(element));
 };
 
+/** The colors of code, for a place that the stylesheet of the page does not reach. */
+function codeColors() {
+  const sheet = new CSSStyleSheet();
+  for (const kind of ["comment", "string", "key", "keyword", "number", "punct", "tag", "entity"]) {
+    sheet.insertRule(`.tok-${kind} { color: var(--tok-${kind}); }`);
+  }
+  return sheet;
+}
+
 globalThis.PageApi = {
   hold: (event) => event.preventDefault(),
   /** Keys pressed anywhere, before the element that has the focus gets them. */
@@ -74,12 +84,15 @@ globalThis.PageApi = {
   },
   focus: (id) => later(() => reachable(byId(id)) && byId(id).focus()),
   select: (id) => later(() => { byId(id)?.focus(); byId(id)?.select(); }),
-  /** Keep the end of a list in view as it grows. */
+  /** Keep the end of a terminal in view as lines are added to its blocks. The welcome card is not a line. */
   followEnd(id) {
     const list = byId(id);
-    new MutationObserver(() => later(() => list.scrollTo(0, list.scrollHeight))).observe(list, { childList: true });
+    new MutationObserver((changes) => {
+      if (list.querySelector(".line") && changes.some(({ target }) => target.matches(".row-block"))) later(() => list.scrollTo(0, list.scrollHeight));
+    }).observe(list, { childList: true, subtree: true });
   },
-  toChild: (id, index, block = "nearest") => later(() => byId(id)?.children[index]?.scrollIntoView({ block })),
+  toMiddle: (id) => later(() => byId(id)?.scrollIntoView({ block: "center" })),
+  toChild: (id, index) => later(() => byId(id)?.children[index]?.scrollIntoView({ block: "nearest" })),
   /** Put a menu under its button, inside the window. */
   placeBelow: (menu, button) => later(() => {
     const { right, bottom } = byId(button).getBoundingClientRect();
@@ -104,6 +117,16 @@ globalThis.PageApi = {
     field.setSelectionRange(start, end);
     const row = field.value.slice(0, start).split("\n").length - 1;
     field.scrollTop = Math.max(0, row * (Number.parseFloat(getComputedStyle(field).lineHeight) || 20) - field.clientHeight / 2);
+  },
+  /**
+   * Show a text in colors. Only the lines that changed are drawn again.
+   * They are in a shadow root because Javelle visits every element of a part
+   * whenever it redraws it, and a long file has tens of thousands.
+   */
+  drawCode(id, text, language) {
+    const host = byId(id);
+    if (!host.shadowRoot) host.attachShadow({ mode: "open" }).adoptedStyleSheets = [codeColors()];
+    drawEditorText(host.shadowRoot, text, language);
   },
   /** Keep one element scrolled to the same place as another. */
   scrollWith: (id, leader) => byId(leader).addEventListener("scroll", () => byId(id).scrollTo(byId(leader).scrollLeft, byId(leader).scrollTop)),

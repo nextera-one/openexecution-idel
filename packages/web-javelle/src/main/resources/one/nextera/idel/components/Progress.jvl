@@ -1,0 +1,22 @@
+<template>
+  <div data-jv-component="ask-progress" class="row-parts">
+    <div v-if="session.aiDetail != '' && session.terminalId == terminal" class="line ai-progress" role="status" aria-live="polite">
+      <span class="ai-progress-head">Asking AI</span>
+      <span class="ai-progress-dots" aria-hidden="true">...</span>
+      <span class="ai-progress-detail">{{ session.aiDetail }}</span>
+      <span class="ai-progress-meter" aria-hidden="true"><span></span></span>
+    </div>
+  </div>
+</template>
+
+<code lang="java">
+import io.javelle.plugins.nativebridge.Json;
+
+/** What Ask AI is doing, at the end of the terminal that asked. */
+@Component("ask-progress")
+public final class Progress {
+  @Prop private String terminal;
+
+  @Computed private Json session() { return Stores.use("session").get(); }
+}
+</code>

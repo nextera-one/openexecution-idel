@@ -4,8 +4,8 @@
 
     <main class="term-main">
       <div class="workspace-tabs">
-        <div id="tabs" class="workspace-tab-list" role="tablist" aria-label="Workspace tabs">
-          <div v-for="tab in session.tabs" :key="tab.id" :id="tab.id" role="tab" :class="tabClass(tab)" :title="tab.title" :aria-selected="tab.id == session.tabId ? 'true' : 'false'" :aria-controls="tab.id + '-panel'" :tabindex="tab.id == session.tabId ? 0 : -1" data-jvl-on-click="show(tab)" data-jvl-on-keydown="tabKey(tab, $event)">
+        <div id="tabs" class="workspace-tab-list" role="tablist" aria-label="Workspace tabs" :value="session.tabId">
+          <div v-for="tab in session.tabs" :key="tab.id" :id="tab.id" :name="tab.id" role="tab" :class="tabClass(tab)" :title="tab.title" :aria-selected="tab.id == session.tabId ? 'true' : 'false'" :aria-controls="tab.id + '-panel'" :tabindex="tab.id == session.tabId ? 0 : -1" data-jvl-on-click="show(tab)" data-jvl-on-keydown="tabKey(tab, $event)">
             <span class="tab-label">{{ tab.title }}</span>
             <span v-if="tab.type == 'native'" :class="'tab-status ' + tab.state" :title="tab.state == 'disconnected' ? 'offline' : tab.state"></span>
             <j-button v-if="canClose(tab)" class="tab-close" :aria-label="'Close ' + tab.title" data-jvl-on-click.stop="close(tab)">x</j-button>
@@ -15,11 +15,11 @@
         <j-button id="new-native-terminal" class="tab-new native-new" :title="session.nativeAvailable ? 'New native shell' : 'Native shell tabs are disabled on this server.'" aria-label="New native shell" :disabled="!session.nativeAvailable" data-jvl-on-click="addShell(null)">sh</j-button>
       </div>
       <div v-for="tab in session.tabs" :key="tab.id" class="pane-slot">
-        <div v-if="tab.type == 'terminal'" class="pane-slot"><j-component src="one/nextera/idel/components/TerminalPane.jvl" :tab="tab" :active="tab.id == session.tabId"></j-component></div>
+        <div v-if="tab.type == 'terminal'" class="pane-slot"><j-component src="one/nextera/idel/components/TerminalPane.jvl" :tab="tab" :active="tab.id == session.tabId" :asking="session.aiDetail != '' && tab.id == session.terminalId"></j-component></div>
         <div v-if="tab.type == 'native'" class="pane-slot"><j-component src="one/nextera/idel/components/Shell.jvl" :tab="tab" :active="tab.id == session.tabId"></j-component></div>
         <div v-if="tab.type == 'editor'" class="pane-slot"><j-component src="one/nextera/idel/components/FileEditor.jvl" :tab="tab" :active="tab.id == session.tabId"></j-component></div>
       </div>
-      <div class="sr-only" id="terminal-announcer" role="status" aria-live="polite">{{ announced }}</div>
+      <j-component src="one/nextera/idel/components/Announcer.jvl"></j-component>
       <j-component src="one/nextera/idel/components/CommandBox.jvl"></j-component>
     </main>
 
@@ -52,10 +52,14 @@ import one.nextera.idel.components.npm.server.ServerApi;
 import one.nextera.idel.components.npm.shell.ShellApi;
 import one.nextera.idel.components.npm.text.TextApi;
 
-/** The frame around the parts: the workspace tabs, the mode, and what the server says about itself. */
+/**
+ * The frame around the parts: the workspace tabs, the mode, and what the server says about itself.
+ *
+ * Javelle keeps the last tab that was clicked as the value of the tab list, and shows that one again on
+ * every redraw. So the list has the tab in use as its value, and every tab its id as its name.
+ */
 @Component("terminal-page")
 public final class TerminalPage {
-  @State private String announced = "";
   @State private int tabCount = 1;
   @State private int terminalCount = 1;
   @State private int shellCount = 0;
@@ -64,7 +68,6 @@ public final class TerminalPage {
 
   @OnMounted
   public void begin() {
-    Composables.useEventBus("idel.announce").on(event -> { announced = event.text; });
     Composables.useEventBus("idel.health").on(event -> { refreshHealth(); });
     Composables.useEventBus("idel.mode").on(event -> { setMode(event.mode); });
     Composables.useEventBus("idel.focus").on(event -> { focusTab(); });

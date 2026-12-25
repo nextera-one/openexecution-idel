@@ -1,41 +1,7 @@
 <template>
   <section class="term-output" role="log" data-jv-component="terminal-pane" :id="tab.id + '-panel'" :aria-labelledby="tab.id" :hidden="!active" :aria-busy="asking ? 'true' : 'false'">
-    <div v-for="row in rows" :key="row.id" :class="row.cls">
-      <span v-if="row.kind == 'line'" class="line-body">{{ row.text }}</span>
-
-      <div v-if="row.kind == 'markdown'" class="line-body markdown-body">
-        <j-include src="one/nextera/idel/components/Markdown.jvl"></j-include>
-      </div>
-
-      <div v-if="row.kind == 'outcome'" class="review-parts">
-        <j-include src="one/nextera/idel/components/ResultCard.jvl"></j-include>
-      </div>
-
-      <div v-if="row.kind == 'approval'" class="approval-parts">
-        <span>{{ row.text }}</span>
-        <j-button class="appr-btn yes" title="Run this command for real" :disabled="row.decided" data-jvl-on-click="decide(row, 'yes')">Approve</j-button>
-        <j-button v-if="row.request" class="appr-btn auto" :title="row.problem == '' ? 'Approve this run and add this exact command to auto approve rules' : 'Auto approve unavailable: ' + row.problem" :disabled="row.decided || row.problem != ''" data-jvl-on-click="decide(row, 'auto')">Auto approve</j-button>
-        <j-button class="appr-btn no" title="Record a refusal without running" :disabled="row.decided" data-jvl-on-click="decide(row, 'no')">Decline</j-button>
-      </div>
-
-      <section v-if="row.kind == 'welcome'" class="welcome-card" aria-labelledby="welcome-title">
-        <j-include src="one/nextera/idel/components/Welcome.jvl"></j-include>
-      </section>
-
-      <span v-if="row.actions" class="line-actions" aria-label="Line actions">
-        <j-button class="line-action" title="Copy" data-jvl-on-click="copy(row)">{{ row.copied ? row.copied : 'Copy' }}</j-button>
-        <j-button v-if="row.command" class="line-action" title="Run this command again" data-jvl-on-click="runAgain(row)">Run</j-button>
-        <j-button v-if="row.command" class="line-action" title="Save as workflow" data-jvl-on-click="keep(row)">Save</j-button>
-        <j-button v-if="row.failed" class="line-action" title="Ask AI to explain this error" data-jvl-on-click="explain(row)">Explain</j-button>
-        <j-button class="line-action" title="Screenshot terminal" data-jvl-on-click="photograph">Shot</j-button>
-      </span>
-    </div>
-    <div v-if="asking" class="line ai-progress" role="status" aria-live="polite">
-      <span class="ai-progress-head">Asking AI</span>
-      <span class="ai-progress-dots" aria-hidden="true">...</span>
-      <span class="ai-progress-detail">{{ session.aiDetail }}</span>
-      <span class="ai-progress-meter" aria-hidden="true"><span></span></span>
-    </div>
+    <div v-for="block in blocks" :key="block.id" class="row-parts"><j-component src="one/nextera/idel/components/Rows.jvl" :rows="block.rows" :tab="tab.id"></j-component></div>
+    <j-component src="one/nextera/idel/components/Progress.jvl" :terminal="tab.id"></j-component>
   </section>
 </template>
 
@@ -45,12 +11,21 @@ import one.nextera.idel.components.npm.page.PageApi;
 import one.nextera.idel.components.npm.server.ServerApi;
 import one.nextera.idel.components.npm.text.TextApi;
 
-/** One IDEL terminal: runs what is submitted to it and keeps the results as rows. */
+/**
+ * One IDEL terminal: runs what is submitted to it and keeps the results as rows.
+ *
+ * Javelle visits every element of a part whenever it redraws it, so a command would take longer the
+ * more the terminal holds. That is why the rows are in blocks, of which only the last one changes,
+ * and why this template reads nothing from the session, which changes several times for each command.
+ */
 @Component("terminal-pane")
 public final class TerminalPane {
   @Prop private Json tab;
   @Prop private boolean active;
-  @State private List<Json> rows = [];
+  /** Whether it waits for an answer of Ask AI. */
+  @Prop private boolean asking;
+  /** The rows in groups of up to 40, each with an id. */
+  @State private List<Json> blocks = [];
   @State private int lastRow = 0;
   /** Batches being worked through, the innermost last: { commands, next }. */
   @State private List<Json> batches = [];
@@ -58,8 +33,6 @@ public final class TerminalPane {
   @Computed private Json session() { return Stores.use("session").get(); }
 
   @Computed private Json settings() { return Stores.use("settings").get(); }
-
-  @Computed private boolean asking() { return session().aiDetail != "" && session().terminalId == tab.id; }
 
   /** Whether an event is for this terminal. One without a tab is for the terminal used last. */
   @Computed private boolean mine(Json event) { return event.tab ? event.tab == tab.id : session().terminalId == tab.id; }
@@ -73,6 +46,8 @@ public final class TerminalPane {
     Composables.useEventBus("idel.markdown").on(event -> { if (mine(event)) { markdown(event.text); } });
     Composables.useEventBus("idel.outcome").on(event -> { if (mine(event)) { outcome(event.outcome); } });
     Composables.useEventBus("idel.approval").on(event -> { if (mine(event)) { askForReal(event.request); } });
+    Composables.useEventBus("idel.again").on(event -> { if (mine(event)) { runAgain(event.command); } });
+    Composables.useEventBus("idel.choice").on(event -> { if (mine(event)) { decide(event.row, event.choice); } });
     Composables.useEventBus("idel.finished").on(event -> { if (mine(event)) { finished(event.good); } });
     Composables.useEventBus("idel.show-row").on(event -> { if (mine(event)) { reveal(event.row); } });
     Composables.useEventBus("idel.collect").on(event -> { collect(event.records); });
@@ -83,10 +58,36 @@ public final class TerminalPane {
 
   // Rows
 
+  @Computed private List<Json> rows() {
+    List<Json> found = [];
+    for (Json block : blocks) {
+      for (Json row : block.rows) { found.add(row); }
+    }
+    return found;
+  }
+
   public void add(Json row) {
     lastRow = lastRow + 1;
     row.id = lastRow;
-    rows.add(row);
+    place(row);
+  }
+
+  /** Puts a row at the end. Javelle redraws a block when it gets another list, and only then. */
+  public void place(Json row) {
+    int id = row.id - row.id % 40;
+    if (blocks.isEmpty() || blocks.get(blocks.size() - 1).id != id) { blocks.add({ "id": id, "rows": [row] }); }
+    else {
+      Json block = blocks.get(blocks.size() - 1);
+      block.rows = [...block.rows, row];
+    }
+  }
+
+  /** Marks a row, or removes the mark. */
+  public void mark(Json row, String cls) {
+    row.cls = cls;
+    for (Json block : blocks) {
+      if (block.id == row.id - row.id % 40) { block.rows = [...block.rows]; }
+    }
   }
 
   /** The class says what the text is: cmd, ask, text, ok, err or muted. */
@@ -114,50 +115,17 @@ public final class TerminalPane {
     return text.startsWith("idel> ") || text.startsWith("batch ") ? text.substring(text.indexOf("> ") + 2).trim() : "";
   }
 
-  public void copy(Json row) {
-    if (settings().blockCopy) {
-      copied(row, "Blocked");
-      line("Copy is blocked by Preferences.", "muted");
-    } else { PageApi.copy(row.text, done -> { copied(row, done ? "Copied" : "Failed"); }); }
-  }
-
-  public void copied(Json row, String label) {
-    row.copied = label;
-    Timers.setTimeout(() -> { row.copied = ""; }, 1100);
-  }
-
-  public void runAgain(Json row) {
+  /** Runs the command of an earlier row once more. */
+  public void runAgain(String command) {
     if (session().running || session().aiBusy) { return; }
     running(true);
-    perform(row.command);
+    perform(command);
   }
-
-  public void keep(Json row) { Composables.useEventBus("idel.open").emit({ "panel": "workflows", "command": row.command }); }
-
-  public void photograph() { Composables.useEventBus("idel.open").emit({ "panel": "screenshot", "tab": tab.id }); }
-
-  public void explain(Json row) {
-    String question = "Explain this IDEL terminal error and suggest the safest fix:\n" + row.text.trim();
-    if (session().aiAvailable) {
-      if (!session().running && !session().aiBusy) { ask(question, "? explain error"); }
-      return;
-    }
-    Composables.useEventBus("idel.type").emit({ "text": "ask.ai prompt=" + TextApi.quoteDictionaryValue(question) });
-    Composables.useEventBus("idel.open").emit({ "panel": "ai-setup" });
-    line("Ask AI is not set up. Opened setup guide.", "err");
-  }
-
-  public void starter(String command) {
-    Composables.useEventBus("idel.mode").emit({ "mode": "idel" });
-    Composables.useEventBus("idel.type").emit({ "text": command });
-  }
-
-  public void startAsking() { Composables.useEventBus("idel.mode").emit({ "mode": "ask" }); }
 
   /** Adds what this terminal holds to a list for searching. */
   public void collect(List<Json> records) {
     List<Json> lines = [];
-    for (Json row : rows) {
+    for (Json row : rows()) {
       lines.add({ "text": textOf(row), "kind": row.kind == "approval" || row.kind == "welcome" ? "skip" : row.cls.startsWith("line cmd") ? "cmd" : row.cls.startsWith("line ask") ? "ask" : "" });
     }
     for (Json found : TextApi.terminalRecords(lines, tab.title)) { records.add({ "tab": tab.id, ...found }); }
@@ -170,16 +138,16 @@ public final class TerminalPane {
 
   /** Shows a row that was searched for, and marks it for a moment. */
   public void reveal(int index) {
-    Json row = rows.get(index);
+    Json row = rows().get(index);
     Composables.useEventBus("idel.show").emit({ "tab": tab });
-    PageApi.toChild(tab.id + "-panel", index, "center");
-    row.cls = row.cls + " search-focus";
-    Timers.setTimeout(() -> { row.cls = row.cls.replace(" search-focus", ""); }, 1800);
+    PageApi.toMiddle(tab.id + "-row-" + row.id);
+    mark(row, row.cls + " search-focus");
+    Timers.setTimeout(() -> { mark(row, row.cls.replace(" search-focus", "")); }, 1800);
   }
 
   public void clear(String command) {
     int removable = 0;
-    for (Json row : rows) {
+    for (Json row : rows()) {
       if (row.kind != "welcome") { removable = removable + 1; }
     }
     Json range = TextApi.rowsToClear(command, removable);
@@ -191,7 +159,7 @@ public final class TerminalPane {
     boolean everything = range.from == 0 && range.to == removable;
     List<Json> kept = [];
     int index = 0;
-    for (Json row : rows) {
+    for (Json row : rows()) {
       if (row.kind == "welcome") {
         if (!everything) { kept.add(row); }
       } else {
@@ -199,7 +167,8 @@ public final class TerminalPane {
         index = index + 1;
       }
     }
-    rows = kept;
+    blocks = [];
+    for (Json row : kept) { place(row); }
   }
 
   // Running

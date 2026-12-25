@@ -22,7 +22,7 @@ import {
 } from "./public/text/command-line.js";
 import { dictionaryHaystack, dictionaryInsertLine, rankItems, searchDictionary, sortRegistry } from "./public/text/dictionary.js";
 import { findMatches, nextMatch, replaceMatches, selectedMatch } from "./public/text/find.js";
-import { highlightPieces, languageForPath } from "./public/text/highlight.js";
+import { highlightLines, highlightPieces, languageForPath } from "./public/text/highlight.js";
 import { markdownBlocks } from "./public/text/markdown.js";
 import { needsPasteCheck, pastePreview } from "./public/text/paste.js";
 import { platformExamples, platformLabel } from "./public/text/platform.js";
@@ -98,6 +98,16 @@ describe("command line text", () => {
 });
 
 describe("highlighted code", () => {
+  it("comes in lines that add up to the code", () => {
+    const code = "/* one\n two */ const a = 1;\n\nlet b;\n";
+    const lines = highlightLines(code, "javascript");
+    expect(lines.map((pieces) => pieces.map((piece) => piece.text).join("")).join("\n")).toBe(code);
+    expect(lines[0]).toEqual([{ text: "/* one", cls: "tok-comment" }]);
+    expect(lines[1][0]).toEqual({ text: " two */", cls: "tok-comment" });
+    expect([lines[2], lines[4]]).toEqual([[], []]);
+    expect(highlightLines("", "json")).toEqual([[]]);
+  });
+
   const samples = {
     json: '{"a": [1, true, "x<b>"]}',
     html: '<a href="x">1 &amp; 2</a><!-- c -->',

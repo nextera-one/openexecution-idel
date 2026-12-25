@@ -130,6 +130,47 @@ describe("web terminal", { concurrency: 4 }, () => {
     await visible(page.locator(".term-output").getByText("batch stopped at step 2; 1 step(s) skipped"));
   });
 
+  check("keeps the order of a long session, and clears parts of it", {}, async ({ page, run, results, input }) => {
+    const steps = () => page.locator(".term-output .line", { hasText: /batch \d+\/30>/ }).evaluateAll((lines) => lines.map((line) => Number(/\d+/.exec(line.textContent)[0])));
+    const from = (first, last) => Array.from({ length: last - first + 1 }, (_, index) => first + index);
+    await page.click("#batch-toggle");
+    await input.fill(Array(30).fill("show.path").join("\n"));
+    await input.press("Control+Enter");
+    await visible(results.nth(29));
+    assert.deepEqual(await steps(), from(1, 30));
+    // The newest result is in view, not below the edge.
+    await page.waitForFunction(() => {
+      const last = [...document.querySelectorAll(".execution-review")].at(-1).getBoundingClientRect();
+      return last.bottom <= document.querySelector(".term-output:not([hidden])").getBoundingClientRect().bottom;
+    });
+    await page.click("#batch-toggle");
+    // The last step, then the command, the count, and the first 20 steps.
+    await run("clear.last limit=2");
+    await hidden(results.nth(29));
+    await run("clear.first limit=42");
+    await hidden(results.nth(9));
+    assert.deepEqual(await steps(), from(21, 29));
+    await run("list.folder");
+    await visible(results.nth(9));
+    assert.match(await results.last().textContent(), /list\.folder/);
+  });
+
+  check("copies selected text with Ctrl+C, and otherwise empties the line", {}, async ({ page, input }) => {
+    const pressed = () => page.locator(".term-output .line", { hasText: "^C" }).count();
+    await input.fill("show.path");
+    await page.keyboard.press("Control+a");
+    await page.keyboard.press("Control+c");
+    assert.equal(await input.inputValue(), "show.path");
+    assert.equal(await pressed(), 0);
+    await page.keyboard.press("End");
+    await page.keyboard.press("ControlOrMeta+v");
+    assert.equal(await input.inputValue(), "show.pathshow.path");
+    // As with Caps Lock on.
+    await page.keyboard.press("Control+C");
+    await page.waitForFunction(() => document.getElementById("input").value === "");
+    assert.equal(await pressed(), 1);
+  });
+
   check("opens and closes tabs with the keyboard", {}, async ({ page, run, results }) => {
     await run("show.path");
     await results.waitFor();
@@ -413,7 +454,10 @@ describe("web terminal", { concurrency: 4 }, () => {
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
     assert.ok(overflow <= 0, `page is ${overflow}px too wide`);
     await input.fill("mkdir docs");
-    await page.locator("#ghost-rest", { hasText: "create.folder" }).tap();
+    const ghost = page.locator("#ghost-rest", { hasText: "create.folder" });
+    // Firefox on a computer has no taps.
+    if (await page.evaluate(() => navigator.maxTouchPoints > 0)) await ghost.tap();
+    else await ghost.click();
     assert.equal(await input.inputValue(), "create.folder name=docs");
   });
 });
@@ -501,7 +545,9 @@ describe("native shell", { skip: process.platform === "win32" && "needs a POSIX 
     const paste = (pasted) => page.locator(".xterm-helper-textarea").evaluate((field, text) => {
       const clipboardData = new DataTransfer();
       clipboardData.setData("text/plain", text);
-      field.dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }));
+      // Firefox takes the text from `data`.
+      const event = { clipboardData, data: text, dataType: "text/plain", bubbles: true, cancelable: true };
+      field.dispatchEvent(new ClipboardEvent("paste", event));
     }, pasted);
     for (const choice of ["cancel", "run"]) {
       await paste("echo $((20+1))\necho $((20+2))\n");
@@ -518,7 +564,7 @@ describe("native shell", { skip: process.platform === "win32" && "needs a POSIX 
     assert.equal(await page.locator("#paste-confirm-dialog:visible").count(), 0);
   });
 
-  check("shows one tab at a time", { native: true, files: { "note.txt": "one\n" } }, async ({ page, run, input }) => {
+  check("shows one tab at a time", { native: true, files: { "note.txt": "one\n", "more.txt": "two\n" } }, async ({ page, run, input }) => {
     await run("open.editor file=note.txt");
     const editor = page.locator("textarea:not(#input)").first();
     await visible(editor);
@@ -529,6 +575,14 @@ describe("native shell", { skip: process.platform === "win32" && "needs a POSIX 
     await visible(input);
     await hidden(editor);
     await hidden(page.locator(".native-status-pill"));
+    await run("open.editor file=more.txt");
+    await page.waitForFunction(() => [...document.querySelectorAll("textarea:not(#input)")].some((field) => field.offsetParent && field.value === "two\n"));
+    const selected = page.getByRole("tab", { selected: true });
+    assert.match(await selected.textContent(), /more\.txt/);
+    await hidden(input);
+    await selected.press("ArrowRight");
+    assert.match(await selected.textContent(), /Terminal 1/);
+    await visible(input);
   });
 
   check("finds its shell again after a reload", { native: true }, async ({ page }) => {

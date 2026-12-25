@@ -26,7 +26,7 @@
       <j-button class="editor-btn" title="Close" data-jvl-on-click="hideFind">Close</j-button>
     </div>
     <div class="editor-shell">
-      <pre class="editor-highlight" :id="tab.id + '-colors'" aria-hidden="true"><code><span v-for="piece in pieces" data-jv-class="piece.cls" data-jv-text="piece.text"></span></code></pre>
+      <pre class="editor-highlight" :id="tab.id + '-colors'" aria-hidden="true"><div :id="tab.id + '-code'"></div></pre>
       <j-textarea :id="field" class="editor-input" spellcheck="false" autocapitalize="off" autocomplete="off" :aria-label="'Editor for ' + tab.title" v-model="content" data-jvl-on-input="edited" data-jvl-on-keydown="key($event)" data-jvl-on-keyup="look" data-jvl-on-mouseup="look"></j-textarea>
     </div>
   </section>
@@ -60,16 +60,12 @@ public final class FileEditor {
 
   @Computed private String field() { return tab.id + "-text"; }
 
-  /** The last line break makes the coloured text as tall as the field above it. */
-  @Computed private List<Json> pieces() { return [...TextApi.highlightPieces(content, language), { "text": "\n", "cls": "" }]; }
-
   @OnMounted
   public void begin() {
     if (!PageApi.isDrawn(tab.id + "-panel")) { return; }
     PageApi.whenDrawn(field(), () -> {
       PageApi.scrollWith(tab.id + "-colors", field());
       fill(tab.content, tab.language);
-      progress = "opened";
       PageApi.focus(field());
     });
   }
@@ -90,6 +86,7 @@ public final class FileEditor {
   }
 
   public void check() {
+    PageApi.drawCode(tab.id + "-code", content, language);
     boolean dirty = content != clean;
     progress = dirty ? "modified" : "saved";
     Json own = tab;

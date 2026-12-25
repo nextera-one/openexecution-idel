@@ -1,0 +1,90 @@
+<template>
+  <div data-jv-component="terminal-rows" class="row-parts row-block">
+    <div v-for="row in rows" :key="row.id" :id="tab + '-row-' + row.id" :class="row.cls">
+      <span v-if="row.kind == 'line'" class="line-body">{{ row.text }}</span>
+
+      <div v-if="row.kind == 'markdown'" class="line-body markdown-body">
+        <j-include src="one/nextera/idel/components/Markdown.jvl"></j-include>
+      </div>
+
+      <div v-if="row.kind == 'outcome'" class="review-parts">
+        <j-include src="one/nextera/idel/components/ResultCard.jvl"></j-include>
+      </div>
+
+      <div v-if="row.kind == 'approval'" class="approval-parts">
+        <span>{{ row.text }}</span>
+        <j-button class="appr-btn yes" title="Run this command for real" :disabled="row.decided" data-jvl-on-click="decide(row, 'yes')">Approve</j-button>
+        <j-button v-if="row.request" class="appr-btn auto" :title="row.problem == '' ? 'Approve this run and add this exact command to auto approve rules' : 'Auto approve unavailable: ' + row.problem" :disabled="row.decided || row.problem != ''" data-jvl-on-click="decide(row, 'auto')">Auto approve</j-button>
+        <j-button class="appr-btn no" title="Record a refusal without running" :disabled="row.decided" data-jvl-on-click="decide(row, 'no')">Decline</j-button>
+      </div>
+
+      <section v-if="row.kind == 'welcome'" class="welcome-card" aria-labelledby="welcome-title">
+        <j-include src="one/nextera/idel/components/Welcome.jvl"></j-include>
+      </section>
+
+      <span v-if="row.actions" class="line-actions" aria-label="Line actions">
+        <j-button class="line-action" title="Copy" data-jvl-on-click="copy(row)">{{ row.copied ? row.copied : 'Copy' }}</j-button>
+        <j-button v-if="row.command" class="line-action" title="Run this command again" data-jvl-on-click="runAgain(row)">Run</j-button>
+        <j-button v-if="row.command" class="line-action" title="Save as workflow" data-jvl-on-click="keep(row)">Save</j-button>
+        <j-button v-if="row.failed" class="line-action" title="Ask AI to explain this error" data-jvl-on-click="explain(row)">Explain</j-button>
+        <j-button class="line-action" title="Screenshot terminal" data-jvl-on-click="photograph">Shot</j-button>
+      </span>
+    </div>
+  </div>
+</template>
+
+<code lang="java">
+import io.javelle.plugins.nativebridge.Json;
+import one.nextera.idel.components.npm.page.PageApi;
+import one.nextera.idel.components.npm.text.TextApi;
+
+/** Some rows of a terminal, and the buttons on them. */
+@Component("terminal-rows")
+public final class Rows {
+  @Prop private List<Json> rows;
+  @Prop private String tab;
+
+  @Computed private Json session() { return Stores.use("session").get(); }
+
+  public void say(String text, String cls) { Composables.useEventBus("idel.line").emit({ "tab": tab, "text": text, "cls": cls }); }
+
+  /** Copies the text of a row, or of one block of code in it. */
+  public void copy(Json part) {
+    if (Stores.use("settings").get().blockCopy) {
+      copied(part, "Blocked");
+      say("Copy is blocked by Preferences.", "muted");
+    } else { PageApi.copy(part.text, done -> { copied(part, done ? "Copied" : "Failed"); }); }
+  }
+
+  public void copied(Json part, String label) {
+    part.copied = label;
+    Timers.setTimeout(() -> { part.copied = ""; }, 1100);
+  }
+
+  public void runAgain(Json row) { Composables.useEventBus("idel.again").emit({ "tab": tab, "command": row.command }); }
+
+  public void keep(Json row) { Composables.useEventBus("idel.open").emit({ "panel": "workflows", "command": row.command }); }
+
+  public void photograph() { Composables.useEventBus("idel.open").emit({ "panel": "screenshot", "tab": tab }); }
+
+  public void decide(Json row, String choice) { Composables.useEventBus("idel.choice").emit({ "tab": tab, "row": row, "choice": choice }); }
+
+  public void explain(Json row) {
+    String question = "Explain this IDEL terminal error and suggest the safest fix:\n" + row.text.trim();
+    if (session().aiAvailable) {
+      if (!session().running && !session().aiBusy) { Composables.useEventBus("idel.ask").emit({ "tab": tab, "intent": question, "echo": "? explain error" }); }
+      return;
+    }
+    Composables.useEventBus("idel.type").emit({ "text": "ask.ai prompt=" + TextApi.quoteDictionaryValue(question) });
+    Composables.useEventBus("idel.open").emit({ "panel": "ai-setup" });
+    say("Ask AI is not set up. Opened setup guide.", "err");
+  }
+
+  public void starter(String command) {
+    Composables.useEventBus("idel.mode").emit({ "mode": "idel" });
+    Composables.useEventBus("idel.type").emit({ "text": command });
+  }
+
+  public void startAsking() { Composables.useEventBus("idel.mode").emit({ "mode": "ask" }); }
+}
+</code>

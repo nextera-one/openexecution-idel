@@ -6,7 +6,8 @@ export function linesOfTerminal(output, scope) {
 }
 
 function terminalLineElements(output, scope) {
-  const children = Array.from(output?.children ?? []).filter((node) => node.classList?.contains("line"));
+  // The lines of a result are lines within its own.
+  const children = Array.from(output?.querySelectorAll(".line") ?? []).filter((node) => !node.parentElement.closest(".line"));
   if (scope !== "visible") return children;
   const viewport = output.getBoundingClientRect();
   return children.filter((node) => {

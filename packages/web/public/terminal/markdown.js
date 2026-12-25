@@ -76,7 +76,7 @@ function codeBlock({ language, text, pieces }) {
 }
 
 /** Replace an element's content with highlighted code. */
-export function drawPieces(el, pieces) {
+function drawPieces(el, pieces) {
   el.replaceChildren(...pieces.map(({ text, cls }) => {
     if (!cls) return document.createTextNode(text);
     const span = document.createElement("span");
