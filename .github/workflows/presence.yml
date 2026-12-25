@@ -9,10 +9,10 @@ jobs:
   static-site:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: '24'
       - name: Test and build runtime-only presence
@@ -35,7 +35,7 @@ jobs:
           appendFileSync(process.env.GITHUB_OUTPUT,`ref=${pin.catalog_site_commit}\n`);
           NODE
       - name: Check out pinned catalog source
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           repository: nextera-one/openexecution
           ref: ${{ steps.catalog.outputs.ref }}
