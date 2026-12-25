@@ -1,0 +1,20 @@
+<template>
+  <div class="execution-review-head">
+    <strong>{{ row.title }}</strong>
+    <span class="execution-review-badges">
+      <span :class="'execution-badge risk-' + row.risk">{{ row.risk }}</span>
+      <span class="execution-badge review-decision">{{ row.action }}</span>
+      <span :class="'execution-badge review-result-' + row.result">{{ row.resultName }}</span>
+    </span>
+  </div>
+  <div v-if="row.translation" class="execution-translation">{{ row.translation }}</div>
+  <div :class="row.resultClass">{{ row.said }}</div>
+  <details class="execution-evidence" :open="row.open">
+    <summary>Why this decision</summary>
+    <p>{{ row.reason }}</p>
+    <p v-for="finding in row.findings" class="execution-finding">[{{ finding.level }}] {{ finding.code }}: {{ finding.message }}</p>
+    <p v-if="row.affected">{{ row.affected }}</p>
+  </details>
+  <pre v-if="row.stdout.trim() != ''" :class="'execution-output ' + row.stdoutClass" data-jv-text="row.stdout"></pre>
+  <pre v-if="row.stderr.trim() != ''" class="execution-output err" data-jv-text="row.stderr"></pre>
+</template>

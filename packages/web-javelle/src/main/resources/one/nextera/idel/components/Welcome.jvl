@@ -1,0 +1,11 @@
+<template>
+  <p class="welcome-kicker">Safe execution workspace</p>
+  <h2 id="welcome-title">Run commands with policy checks.</h2>
+  <p>Review your command before pressing Enter. Under the default policy, LOW and MEDIUM commands run immediately, HIGH commands are dry runs, and CRITICAL commands are blocked. Inspect the result and audit trail after each command.</p>
+  <p>Ask AI requests approval for real runs unless you enable matching auto approve rules.</p>
+  <div class="welcome-steps" aria-label="Execution flow"><span>1 · Review your command</span><span>2 · Press Enter</span><span>3 · Inspect the result</span></div>
+  <div class="welcome-actions">
+    <j-button data-jvl-on-click="starter('list.folder name=.')">Try a safe command</j-button>
+    <j-button data-jvl-on-click="starter('create.file name=hello.txt')">Fill a write command</j-button>
+  </div>
+</template>

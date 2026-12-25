@@ -1048,6 +1048,31 @@ describe("startServer — authenticated API boundary", () => {
     }
   });
 
+  it("allows a page's own inline scripts with a nonce made for each response", async () => {
+    const dir = await sandbox();
+    await writeFile(join(dir, "built.html"), '<script nonce="__JAVELLE_CSP_NONCE__">a()</script><script nonce="__JAVELLE_CSP_NONCE__">b()</script>');
+    await writeFile(join(dir, "plain.html"), "<script>a()</script>");
+    const runtime = new Runtime({ registry, policy: defaultPolicy() });
+    const server = await startServer({ runtime, port: 0, cwd: dir, staticDir: dir });
+    try {
+      const nonces = new Set<string>();
+      for (let visit = 0; visit < 2; visit++) {
+        const built = await fetch(`${server.url}/built.html`);
+        const nonce = /'nonce-([^']+)'/.exec(built.headers.get("content-security-policy") ?? "")?.[1] ?? "";
+        expect(nonce).toMatch(/^[A-Za-z0-9+/]{24}$/);
+        expect(await built.text()).toBe(`<script nonce="${nonce}">a()</script><script nonce="${nonce}">b()</script>`);
+        expect(built.headers.get("cache-control")).toBe("no-store");
+        nonces.add(nonce);
+      }
+      expect(nonces.size).toBe(2);
+      const plain = await fetch(`${server.url}/plain.html`);
+      expect(plain.headers.get("content-security-policy")).toContain("script-src 'self';");
+      expect(await plain.text()).toBe("<script>a()</script>");
+    } finally {
+      await server.close();
+    }
+  });
+
   it("ignores forged origin/approve fields and accepts only a bound single-use approval", async () => {
     const dir = await sandbox();
     await mkdir(join(dir, "v2"));

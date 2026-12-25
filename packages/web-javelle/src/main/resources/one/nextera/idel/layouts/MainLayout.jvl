@@ -1,0 +1,37 @@
+<template>
+  <div class="idel-app" data-jv-component="main-layout">
+    <router-view></router-view>
+  </div>
+</template>
+
+<code lang="java">
+import io.javelle.plugins.nativebridge.Json;
+
+/**
+ * Defines what the parts of the page share. A part reads it with
+ * Stores.use("session").get(), which also redraws that part when it changes.
+ */
+@Component("main-layout")
+public final class MainLayout {
+  @State private Json session = Stores.defineStore("session", {
+    "mode": Location.hash() == "#ask" ? "ask" : "idel",
+    "batch": false,
+    "running": false,
+    "aiBusy": false,
+    "aiText": "Asking AI",
+    "pendingApprovals": 0,
+    "tabs": [{ "id": "tab-1", "type": "terminal", "title": "Terminal 1", "history": [], "recalled": -1 }],
+    "tabId": "tab-1",
+    "terminalId": "tab-1",
+    "online": false,
+    "status": "connecting…",
+    "server": "",
+    "platform": "",
+    "nativeAvailable": true,
+    "aiAvailable": true,
+    "aiProvider": "",
+    "aiProviders": [],
+    "dialogs": []
+  }).get();
+}
+</code>

@@ -1437,6 +1437,14 @@ async function serveStatic(
       .replaceAll(LEGACY_NATIVE_BOOTSTRAP_MARKER, escapeHtmlAttribute(apiAuthToken ?? ""));
     data = Buffer.from(rendered, "utf8");
   }
+  // A page built by Javelle carries its component code in inline scripts, each
+  // marked with a placeholder. Only a page with the placeholder gets a nonce, and
+  // every response gets its own, so other inline scripts stay blocked.
+  let scriptNonce: string | undefined;
+  if (isHtml && data.includes(SCRIPT_NONCE_MARKER)) {
+    scriptNonce = randomBytes(18).toString("base64");
+    data = Buffer.from(data.toString("utf8").replaceAll(SCRIPT_NONCE_MARKER, scriptNonce), "utf8");
+  }
   // A boot document carrying the in-memory API bearer is never CORS-readable
   // and never cacheable. Same-origin navigation remains unaffected.
   if (hasAuthBootstrap) {
@@ -1451,7 +1459,7 @@ async function serveStatic(
     "x-content-type-options": "nosniff",
     "content-security-policy": [
       "default-src 'self'",
-      "script-src 'self'",
+      scriptNonce ? `script-src 'self' 'nonce-${scriptNonce}'` : "script-src 'self'",
       "style-src 'self' 'unsafe-inline'",
       "img-src 'self' data: blob:",
       "font-src 'self'",
@@ -1463,9 +1471,8 @@ async function serveStatic(
     ].join("; "),
     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=(), usb=()",
     "cross-origin-opener-policy": "same-origin",
-    ...(hasAuthBootstrap
-      ? { "cache-control": "no-store", "referrer-policy": "no-referrer" }
-      : {}),
+    ...(hasAuthBootstrap || scriptNonce ? { "cache-control": "no-store" } : {}),
+    ...(hasAuthBootstrap ? { "referrer-policy": "no-referrer" } : {}),
   });
   res.end(data);
   return true;
@@ -1473,6 +1480,7 @@ async function serveStatic(
 
 const API_BOOTSTRAP_MARKER = "__IDEL_API_AUTH_TOKEN__";
 const LEGACY_NATIVE_BOOTSTRAP_MARKER = "__IDEL_NATIVE_TERMINAL_AUTH_TOKEN__";
+const SCRIPT_NONCE_MARKER = "__JAVELLE_CSP_NONCE__";
 
 function escapeHtmlAttribute(value: string): string {
   return value

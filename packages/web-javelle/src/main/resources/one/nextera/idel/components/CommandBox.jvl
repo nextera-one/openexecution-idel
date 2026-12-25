@@ -1,0 +1,349 @@
+<template>
+  <div data-jv-component="command-box" class="command-box">
+    <div id="form" role="group" aria-label="Command" :class="session.batch ? 'term-input multiline' : 'term-input'" :hidden="hidden">
+      <span id="prompt" :class="session.mode == 'ask' ? 'term-prompt ask' : 'term-prompt'">{{ session.mode == 'ask' ? '?' : 'idel>' }}</span>
+      <span class="input-field">
+        <span class="input-ghost" aria-hidden="true"><span id="ghost-typed">{{ typed }}</span><span id="ghost-rest" data-jvl-on-mousedown="takeGhost($event)">{{ ghost }}</span></span>
+        <j-textarea id="input" rows="1" spellcheck="false" autocapitalize="off" autocomplete="off" aria-label="command input" :class="ghost == '' ? '' : 'has-ghost'" :placeholder="placeholder" :disabled="session.running" v-model="typed" data-jvl-on-input="edited" data-jvl-on-keydown="key($event)" data-jvl-on-keyup="drawGhost" data-jvl-on-click="drawGhost" data-jvl-on-focusin="drawGhost" data-jvl-on-focusout="drawGhost"></j-textarea>
+      </span>
+      <span id="risk-indicator" role="status" aria-live="polite" :class="'risk-indicator risk-indicator--' + risk.state" :title="risk.title" :aria-label="risk.title"><span class="risk-indicator-dot" aria-hidden="true"></span><span class="risk-indicator-label">{{ risk.label }}</span></span>
+      <j-button id="batch-toggle" :class="session.batch ? 'input-toggle active' : 'input-toggle'" :aria-pressed="session.batch ? 'true' : 'false'" title="Multiline batch input. Ctrl+B toggles; Ctrl+Enter runs." data-jvl-on-click="toggleBatch">Batch</j-button>
+    </div>
+    <ul id="completions" class="completions" :hidden="completions.size() == 0">
+      <li v-for="(choice, index) in completions" :key="choice" :class="index == selected ? 'sel' : ''" data-jvl-on-mousedown="pick(choice, $event)">{{ choice }}</li>
+    </ul>
+  </div>
+</template>
+
+<code lang="java">
+import io.javelle.plugins.nativebridge.Json;
+import one.nextera.idel.components.npm.page.PageApi;
+import one.nextera.idel.components.npm.server.ServerApi;
+import one.nextera.idel.components.npm.text.TextApi;
+
+/** The input box: completion, grey suggestions, risk while typing, and history. */
+@Component("command-box")
+public final class CommandBox {
+  @State private String typed = "";
+  @State private List<String> completions = [];
+  /** The list holds whole lines to type instead of endings for the current word. */
+  @State private boolean wholeLines = false;
+  @State private int selected = -1;
+  /** Grey text after the cursor. */
+  @State private String ghost = "";
+  @State private List<Json> suggestions = [];
+  @State private Json risk = { "state": "empty", "label": "risk", "title": "Command risk preview" };
+  /** Rises with every edit, so that an answer about an older line is dropped. */
+  @State private int edit = 0;
+
+  @Computed private Json session() { return Stores.use("session").get(); }
+
+  @Computed private Json activeTab() {
+    for (Json tab : session().tabs) {
+      if (tab.id == session().tabId) { return tab; }
+    }
+    return session().tabs.get(0);
+  }
+
+  @Computed private boolean hidden() { return activeTab().type != "terminal"; }
+
+  @Computed private boolean canSuggest() {
+    return session().mode == "idel" && !session().batch && !session().running && !hidden();
+  }
+
+  @Computed private String placeholder() {
+    if (session().mode == "ask") { return "describe what you want, or type idel> for command autocomplete"; }
+    if (session().batch) { return "one command per line   (Ctrl+Enter to run, Tab completes current line)"; }
+    return "verb.scope param=value   (Tab to complete, ↑/↓ history)";
+  }
+
+  @OnMounted
+  public void begin() {
+    Composables.useEventBus("idel.type").on(event -> {
+      setLine(event.text);
+      PageApi.focus("input");
+    });
+  }
+
+  // Editing
+
+  /** Put a whole line in the box, as if it had been typed. */
+  public void setLine(String line) {
+    typed = line;
+    PageApi.setText("input", line);
+    closeList();
+    changed();
+  }
+
+  public void edited() {
+    changed();
+    complete();
+  }
+
+  public void changed() {
+    edit = edit + 1;
+    PageApi.fitHeight("input", session().batch ? 144 : 32);
+    previewRisk();
+    suggest();
+  }
+
+  public void closeList() {
+    completions = [];
+    selected = -1;
+  }
+
+  public void toggleBatch() {
+    Json next = session();
+    next.batch = !next.batch;
+    Stores.use("session").set(next);
+    changed();
+    PageApi.focus("input");
+  }
+
+  /** The line the cursor is in, and the part of it that is a command: { start, end, command }, or null. */
+  @Computed private Json commandAtCursor() {
+    int start = 0;
+    int end = typed.length();
+    if (session().batch) {
+      int cursor = PageApi.cursor("input");
+      start = typed.substring(0, cursor).lastIndexOf("\n") + 1;
+      int next = typed.indexOf("\n", cursor);
+      if (next >= 0) { end = next; }
+    }
+    if (session().mode == "ask") {
+      String prefix = TextApi.idelPromptPrefix(typed.substring(start, end));
+      if (prefix == null) { return null; }
+      start = start + prefix.length();
+    }
+    return { "start": start, "end": end, "command": typed.substring(start, end) };
+  }
+
+  // Completion
+
+  public void complete() {
+    Json at = commandAtCursor();
+    if (at == null || at.command.trim() == "" && session().mode == "idel") {
+      closeList();
+      return;
+    }
+    int asked = edit;
+    Timers.setTimeout(() -> {
+      if (asked != edit) { return; }
+      ServerApi.call("POST", "/api/complete", { "input": at.command }, (status, found) -> {
+        if (asked != edit) { return; }
+        showList(status == 200 ? found : [], false);
+      });
+    }, 90);
+  }
+
+  public void showList(List<String> choices, boolean lines) {
+    completions = [];
+    for (String choice : choices) {
+      if (completions.size() < 30) { completions.add(choice); }
+    }
+    wholeLines = lines;
+    selected = -1;
+  }
+
+  public void pick(String choice, Object event) {
+    PageApi.hold(event);
+    take(choice);
+  }
+
+  public void take(String choice) {
+    if (wholeLines) {
+      setLine(choice);
+      return;
+    }
+    Json at = commandAtCursor();
+    if (at == null) { return; }
+    String completed = TextApi.completeLine(at.command, choice);
+    typed = typed.substring(0, at.start) + completed + typed.substring(at.end);
+    PageApi.setText("input", typed, at.start + completed.length());
+    closeList();
+    changed();
+    complete();
+  }
+
+  // Suggestions: only ever typed, never run
+
+  public void suggest() {
+    List<Json> fitting = [];
+    for (Json suggestion : suggestions) {
+      if (typed != "" && suggestion.command != typed && suggestion.command.startsWith(typed)) { fitting.add(suggestion); }
+    }
+    suggestions = fitting;
+    drawGhost();
+    if (!canSuggest()) { return; }
+    int asked = edit;
+    Timers.setTimeout(() -> {
+      if (asked != edit) { return; }
+      ServerApi.call("POST", "/api/suggest", { "line": typed }, (status, found) -> {
+        if (asked != edit) { return; }
+        suggestions = status == 200 ? found.suggestions : [];
+        drawGhost();
+      });
+    }, 60);
+  }
+
+  @Computed private Json shownSuggestion() {
+    if (suggestions.size() == 0 || !canSuggest() || !PageApi.atEnd("input")) { return null; }
+    Json best = suggestions.get(0);
+    return best.confident ? best : null;
+  }
+
+  public void drawGhost() {
+    Json best = shownSuggestion();
+    ghost = best == null || best.command == typed ? ""
+        : best.command.startsWith(typed) ? best.command.substring(typed.length()) : "  ⇥ " + best.command;
+    // Beside a line that wraps or scrolls, the grey text would land in the wrong place.
+    if (ghost != "" && PageApi.isWider("ghost-typed", "input", 24)) { ghost = ""; }
+  }
+
+  /** Touch keyboards have no → key. Elsewhere the grey text lets clicks through. */
+  public void takeGhost(Object event) {
+    PageApi.hold(event);
+    Json best = shownSuggestion();
+    if (best != null) { setLine(best.command); }
+  }
+
+  // Risk
+
+  public void previewRisk() {
+    Json at = commandAtCursor();
+    if (at == null) {
+      risk = { "state": "empty", "label": "agent", "title": "Ask AI proposals are risk-scanned before the runtime runs them." };
+      return;
+    }
+    String command = at.command.trim();
+    if (command == "") {
+      risk = { "state": "empty", "label": "risk", "title": "Command risk preview" };
+      return;
+    }
+    if (TextApi.isSingleLocalClearCommand(command)) {
+      risk = { "state": "safe", "label": "local", "title": "Local terminal action. No runtime execution." };
+      return;
+    }
+    risk = { "state": "pending", "label": "check", "title": "Checking command risk..." };
+    int asked = edit;
+    Timers.setTimeout(() -> {
+      if (asked != edit) { return; }
+      ServerApi.call("POST", "/api/preview", { "command": command }, (status, preview) -> {
+        if (asked != edit) { return; }
+        if (status == 200) { showRisk(preview); }
+        else if (status == 0) { risk = { "state": "offline", "label": "offline", "title": "Could not reach the IDEL preview endpoint." }; }
+        else { risk = { "state": "offline", "label": "error", "title": "Preview failed: HTTP " + status }; }
+      });
+    }, 160);
+  }
+
+  public void showRisk(Json preview) {
+    String level = preview.risk == null || !preview.risk.level ? "LOW" : preview.risk.level;
+    String action = preview.decision == null ? "allow" : preview.decision.action;
+    List<Json> findings = preview.risk == null || preview.risk.findings == null ? [] : preview.risk.findings;
+    String title = "Risk: " + level + " · Decision: " + action.replaceAll("_", " ");
+    boolean invalid = false;
+    for (Json finding : findings) {
+      if (action == "block" && (finding.code == "parse-error" || finding.code == "usage-error")) { invalid = true; }
+    }
+    if (preview.batch) { title = preview.commands.size() + " batch steps · " + title; }
+    if (findings.size() > 0) { title = title + " · " + findings.get(0).code + ": " + findings.get(0).message; }
+    if (invalid) {
+      risk = { "state": "invalid", "label": "invalid", "title": "Invalid command · " + title };
+      return;
+    }
+    risk = {
+      "state": level == "CRITICAL" ? "critical" : level == "HIGH" ? "danger" : level == "MEDIUM" ? "caution" : action == "block" ? "danger" : "safe",
+      "label": level == "LOW" ? "safe" : level.toLowerCase(),
+      "title": title
+    };
+  }
+
+  // Keys
+
+  public void submit() {
+    String text = typed.trim();
+    if (text == "" || session().running) { return; }
+    Json tab = activeTab();
+    List<String> history = tab.history;
+    history.add(text);
+    tab.recalled = -1;
+    setLine("");
+    Composables.useEventBus("idel.submit").emit({ "tab": tab.id, "text": text });
+  }
+
+  public void recall(int step) {
+    Json tab = activeTab();
+    List<String> history = tab.history;
+    if (history.size() == 0 || step > 0 && tab.recalled < 0) { return; }
+    int index = tab.recalled < 0 ? history.size() - 1 : Math.max(0, tab.recalled + step);
+    tab.recalled = index >= history.size() ? -1 : index;
+    setLine(tab.recalled < 0 ? "" : history.get(tab.recalled));
+  }
+
+  public void key(Object event) {
+    boolean control = event.ctrlKey && !event.metaKey && !event.altKey;
+    boolean listed = completions.size() > 0;
+    if (control && event.key == "b") {
+      PageApi.hold(event);
+      if (!event.repeat) { toggleBatch(); }
+      return;
+    }
+    if (control && event.key == "c") {
+      if (typed == "" && !listed) { return; }
+      PageApi.hold(event);
+      setLine("");
+      Composables.useEventBus("idel.line").emit({ "text": "^C", "cls": "muted" });
+      return;
+    }
+    if (event.key == "Enter") {
+      if (session().batch && !event.ctrlKey && !event.metaKey) { return; }
+      PageApi.hold(event);
+      submit();
+      return;
+    }
+    if (event.key == "Escape") {
+      closeList();
+      return;
+    }
+    if (event.key == "ArrowDown" || event.key == "ArrowUp") {
+      if (session().batch && !listed) { return; }
+      PageApi.hold(event);
+      if (!listed) {
+        recall(event.key == "ArrowUp" ? -1 : 1);
+        return;
+      }
+      int count = completions.size();
+      selected = event.key == "ArrowDown" ? (selected + 1) % count : selected <= 0 ? count - 1 : selected - 1;
+      PageApi.toChild("completions", selected);
+      return;
+    }
+    Json best = shownSuggestion();
+    if ((event.key == "ArrowRight" || event.key == "End" || control && event.key == "e") && !event.shiftKey) {
+      if (best == null || !best.command.startsWith(typed)) { return; }
+      PageApi.hold(event);
+      setLine(best.command);
+      return;
+    }
+    if (event.key == "Tab" && !event.shiftKey) {
+      PageApi.hold(event);
+      if (selected < 0 && best != null && best.reason == "shorthand") {
+        setLine(best.command.contains("=") ? best.command : best.command + " ");
+        complete();
+      } else if (listed) { take(completions.get(Math.max(0, selected))); }
+      else if (typed == "" && canSuggest()) { showNext(); }
+    }
+  }
+
+  /** Tab on an empty line lists what usually comes next. */
+  public void showNext() {
+    int asked = edit;
+    ServerApi.call("POST", "/api/suggest", { "line": "" }, (status, found) -> {
+      if (asked != edit || status != 200) { return; }
+      List<String> lines = [];
+      for (Json suggestion : found.suggestions) { lines.add(suggestion.command); }
+      showList(lines, true);
+    });
+  }
+}
+</code>

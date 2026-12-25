@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- The web build does not run Maven (see scripts/build.mjs). This file is for editors: it gives them the Javelle classes. -->
+<project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+  <modelVersion>4.0.0</modelVersion>
+  <groupId>one.nextera.idel</groupId>
+  <artifactId>idel-web-javelle</artifactId>
+  <version>1.1.0</version>
+  <properties>
+    <maven.compiler.release>21</maven.compiler.release>
+    <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+    <javelle.version>1.0.3</javelle.version>
+  </properties>
+  <repositories>
+    <repository>
+      <id>nextera</id>
+      <url>https://maven.nextera.one/releases</url>
+    </repository>
+  </repositories>
+  <dependencyManagement>
+    <dependencies>
+      <dependency>
+        <groupId>one.nextera.openat.javelle</groupId>
+        <artifactId>javelle-bom</artifactId>
+        <version>${javelle.version}</version>
+        <type>pom</type>
+        <scope>import</scope>
+      </dependency>
+    </dependencies>
+  </dependencyManagement>
+  <dependencies>
+    <dependency>
+      <groupId>one.nextera.openat.javelle</groupId>
+      <artifactId>javelle-core</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>one.nextera.openat.javelle</groupId>
+      <artifactId>javelle-ui</artifactId>
+    </dependency>
+  </dependencies>
+</project>

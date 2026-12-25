@@ -1,0 +1,7 @@
+{
+  "mode": "web",
+  "description": "Static files served by the IDEL server.",
+  "entry": "src/main/resources/index.html",
+  "output": "target/javelle/web",
+  "router": { "mode": "history", "base": "/", "historyFallback": false }
+}

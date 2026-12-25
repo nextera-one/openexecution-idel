@@ -33,3 +33,34 @@ export function readBootstrapApiToken(documentRoot = document) {
     ? ""
     : token;
 }
+
+/** Read server-sent events from a reply body, calling onEvent(name, data) for each. */
+export async function readServerEvents(body, onEvent) {
+  const reader = body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) return;
+    buffer += decoder.decode(value, { stream: true });
+    // Complete events are separated by a blank line.
+    let end;
+    while ((end = buffer.indexOf("\n\n")) !== -1) {
+      const frame = buffer.slice(0, end);
+      buffer = buffer.slice(end + 2);
+      let event = "message";
+      let data = "";
+      for (const line of frame.split("\n")) {
+        if (line.startsWith("event:")) event = line.slice(6).trim();
+        else if (line.startsWith("data:")) data += line.slice(5).trim();
+      }
+      let parsed = {};
+      try {
+        parsed = data ? JSON.parse(data) : {};
+      } catch {
+        /* a malformed event carries nothing */
+      }
+      onEvent(event, parsed);
+    }
+  }
+}

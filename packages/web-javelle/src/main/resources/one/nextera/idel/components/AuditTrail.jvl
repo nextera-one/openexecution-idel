@@ -1,0 +1,118 @@
+<template>
+  <aside class="term-side" data-jv-component="audit-trail">
+    <div class="side-head">
+      <span>Audit trail</span>
+      <span class="side-head-actions">
+        <j-button id="verify-logs" title="Verify signed log chain" data-jvl-on-click="verify">Verify</j-button>
+        <j-button id="refresh-logs" title="Reload audit records" aria-label="Reload audit records" data-jvl-on-click="refresh">↻</j-button>
+      </span>
+    </div>
+    <div class="audit-tools">
+      <j-select id="audit-filter" aria-label="Filter audit records" v-model="filter">
+        <j-option value="all">All activity</j-option>
+        <j-option value="attention">Needs attention</j-option>
+        <j-option value="agent">Agent activity</j-option>
+        <j-option value="writes">Real executions</j-option>
+      </j-select>
+      <output id="audit-verify-status" role="status" aria-live="polite" :class="verdictClass">{{ verdict }}</output>
+    </div>
+    <div class="logs" id="logs" aria-label="Recent audit records">
+      <p v-if="shown.size() == 0" class="audit-empty">{{ records.size() == 0 ? 'No audit records yet.' : 'No records match this filter.' }}</p>
+      <details v-for="record in shown" :key="record.requestId + record.result" class="log-rec">
+        <summary>
+          <span class="lr-cmd">{{ commandOf(record) }}</span>
+          <span class="lr-meta"><span :class="'risk-' + record.risk">{{ record.risk }}</span> · {{ record.policyDecision }} · {{ record.result == 'started' ? 'started, no outcome yet' : record.result }} · <span :class="record.source == 'agent' ? 'log-src-agent' : ''">{{ record.source }}</span></span>
+        </summary>
+        <dl class="audit-detail">
+          <dt>Time</dt><dd>{{ Clock.formatDateTime(record.timestamp) }}</dd>
+          <dt>Working directory</dt><dd>{{ record.cwd }}</dd>
+          <dt>Parameters</dt><dd>{{ parametersOf(record) }}</dd>
+          <dt>Policy</dt><dd>{{ record.policyReason }}</dd>
+          <dt>Adapter</dt><dd>{{ record.adapter ? record.adapter : 'none' }}</dd>
+          <dt>Duration</dt><dd>{{ record.durationMs == null ? '—' : record.durationMs + ' ms' }}</dd>
+        </dl>
+      </details>
+    </div>
+  </aside>
+</template>
+
+<code lang="java">
+import io.javelle.plugins.nativebridge.Json;
+import one.nextera.idel.components.npm.server.ServerApi;
+
+/** The latest records of the signed audit log. */
+@Component("audit-trail")
+public final class AuditTrail {
+  @State private List<Json> records = [];
+  @State private String filter = "all";
+  @State private String verdict = "";
+  @State private String verdictClass = "";
+
+  @OnMounted
+  public void begin() {
+    Composables.useEventBus("idel.logs").on(event -> { refresh(); });
+    refresh();
+  }
+
+  public void refresh() {
+    ServerApi.call("GET", "/api/logs?limit=20", null, (status, found) -> {
+      if (status != 200) { return; }
+      List<Json> newestFirst = [];
+      for (Json record : found) { newestFirst.add(0, record); }
+      records = newestFirst;
+    });
+  }
+
+  @Computed private List<Json> shown() {
+    List<Json> matching = [];
+    for (Json record : records) {
+      if (matches(record)) { matching.add(record); }
+    }
+    return matching;
+  }
+
+  @Computed private boolean matches(Json record) {
+    if (filter == "attention") {
+      return record.risk == "HIGH" || record.risk == "CRITICAL"
+          || List.of("started", "failed", "blocked_before_execution", "approval_required").contains(record.result);
+    }
+    if (filter == "agent") { return record.source == "agent"; }
+    if (filter == "writes") { return record.dryRun == false && record.result == "success"; }
+    return true;
+  }
+
+  @Computed private String commandOf(Json record) {
+    String name = record.command ? record.command : "command";
+    return record.ast == null ? name : (name + " " + parametersOf(record)).trim();
+  }
+
+  @Computed private String parametersOf(Json record) {
+    String text = "";
+    if (record.ast == null || record.ast.params == null) { return text; }
+    for (String key : record.ast.params.keys()) {
+      text = text + key + "=" + record.ast.params.get(key) + " ";
+    }
+    return text.trim();
+  }
+
+  public void verify() {
+    verdict = "Verifying…";
+    verdictClass = "";
+    ServerApi.call("GET", "/api/logs/verify", null, (status, result) -> {
+      if (status == 0) {
+        verdict = "Verification unavailable";
+        verdictClass = "err";
+        return;
+      }
+      if (status != 200 || result.ok != true) {
+        verdict = "Integrity failed" + (result.error ? ": " + result.error : "");
+        verdictClass = "err";
+        return;
+      }
+      int count = result.records == null ? 0 : result.records;
+      verdict = "Verified · " + count + (count == 1 ? " record" : " records") + (result.anchor && result.anchor.ok ? " · matches external copy" : "");
+      verdictClass = "ok";
+    });
+  }
+}
+</code>

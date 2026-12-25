@@ -1,0 +1,297 @@
+<template>
+  <section class="term-output" role="log" data-jv-component="terminal-pane" :id="tab.id + '-panel'" :aria-labelledby="tab.id" :hidden="!active">
+    <div v-for="row in rows" :key="row.id" :class="row.cls">
+      <span v-if="row.kind == 'line'" class="line-body">{{ row.text }}</span>
+
+      <div v-if="row.kind == 'markdown'" class="line-body markdown-body">
+        <j-include src="one/nextera/idel/components/Markdown.jvl"></j-include>
+      </div>
+
+      <div v-if="row.kind == 'outcome'" class="review-parts">
+        <j-include src="one/nextera/idel/components/ResultCard.jvl"></j-include>
+      </div>
+
+      <div v-if="row.kind == 'approval'" class="approval-parts">
+        <span>{{ row.text }}</span>
+        <j-button class="appr-btn yes" title="Run this command for real" :disabled="row.decided" data-jvl-on-click="decide(row, true)">Approve</j-button>
+        <j-button class="appr-btn no" title="Record a refusal without running" :disabled="row.decided" data-jvl-on-click="decide(row, false)">Decline</j-button>
+      </div>
+
+      <section v-if="row.kind == 'welcome'" class="welcome-card" aria-labelledby="welcome-title">
+        <j-include src="one/nextera/idel/components/Welcome.jvl"></j-include>
+      </section>
+
+      <span v-if="row.actions" class="line-actions" aria-label="Line actions">
+        <j-button class="line-action" title="Copy" data-jvl-on-click="copy(row)">{{ row.copied ? row.copied : 'Copy' }}</j-button>
+        <j-button v-if="row.command" class="line-action" title="Run this command again" data-jvl-on-click="runAgain(row)">Run</j-button>
+      </span>
+    </div>
+  </section>
+</template>
+
+<code lang="java">
+import io.javelle.plugins.nativebridge.Json;
+import one.nextera.idel.components.npm.page.PageApi;
+import one.nextera.idel.components.npm.server.ServerApi;
+import one.nextera.idel.components.npm.text.TextApi;
+
+/** One IDEL terminal: runs what is submitted to it and keeps the results as rows. */
+@Component("terminal-pane")
+public final class TerminalPane {
+  @Prop private Json tab;
+  @Prop private boolean active;
+  @State private List<Json> rows = [];
+  @State private int lastRow = 0;
+  /** Batches being worked through, the innermost last: { commands, next }. */
+  @State private List<Json> batches = [];
+
+  @Computed private Json session() { return Stores.use("session").get(); }
+
+  @OnMounted
+  public void begin() {
+    Composables.useEventBus("idel.submit").on(event -> {
+      if (event.tab == tab.id) { submit(event.text); }
+    });
+    Composables.useEventBus("idel.line").on(event -> {
+      if (session().terminalId == tab.id) { line(event.text, event.cls); }
+    });
+    if (tab.id == "tab-1") { add({ "kind": "welcome", "cls": "welcome-row" }); }
+    else { line(tab.title + ". Type an IDEL command and press Enter.", "muted"); }
+  }
+
+  // Rows
+
+  public void add(Json row) {
+    lastRow = lastRow + 1;
+    row.id = lastRow;
+    rows.add(row);
+    PageApi.toEnd(tab.id + "-panel");
+  }
+
+  /** The class says what the text is: cmd, ask, text, ok, err or muted. */
+  public void line(String text, String cls) {
+    boolean actions = cls != "muted" && text.trim() != "";
+    add({
+      "kind": "line", "cls": "line " + cls + (actions ? " has-actions" : ""), "text": text,
+      "actions": actions, "command": cls == "cmd" ? commandIn(text) : ""
+    });
+    announce(text);
+  }
+
+  public void markdown(String text) {
+    add({ "kind": "markdown", "cls": "line text markdown-line has-actions", "text": text, "blocks": TextApi.markdownBlocks(text), "actions": true });
+    announce(text);
+  }
+
+  public void announce(String text) {
+    String said = text.replaceAll("\\s+", " ").trim();
+    Composables.useEventBus("idel.announce").emit({ "text": said.length() > 500 ? said.substring(0, 500) : said });
+  }
+
+  /** The command in an echoed line such as "idel> show.path" or "batch 1/2> show.path". */
+  @Computed private String commandIn(String text) {
+    return text.startsWith("idel> ") || text.startsWith("batch ") ? text.substring(text.indexOf("> ") + 2).trim() : "";
+  }
+
+  public void copy(Json row) {
+    PageApi.copy(row.text, copied -> {
+      row.copied = copied ? "Copied" : "Failed";
+      Timers.setTimeout(() -> { row.copied = ""; }, 1100);
+    });
+  }
+
+  public void runAgain(Json row) {
+    if (session().running) { return; }
+    submit(row.command);
+  }
+
+  public void starter(String command) {
+    Composables.useEventBus("idel.type").emit({ "text": command });
+  }
+
+  public void clear(String command) {
+    int removable = 0;
+    for (Json row : rows) {
+      if (row.kind != "welcome") { removable = removable + 1; }
+    }
+    Json range = TextApi.rowsToClear(command, removable);
+    if (range.error != "") {
+      line("idel> " + command, "cmd");
+      line(range.error, "err");
+      return;
+    }
+    boolean everything = range.from == 0 && range.to == removable;
+    List<Json> kept = [];
+    int index = 0;
+    for (Json row : rows) {
+      if (row.kind == "welcome") {
+        if (!everything) { kept.add(row); }
+      } else {
+        if (index < range.from || index >= range.to) { kept.add(row); }
+        index = index + 1;
+      }
+    }
+    rows = kept;
+  }
+
+  // Running
+
+  public void submit(String text) {
+    Json next = session();
+    next.running = true;
+    Stores.use("session").set(next);
+    List<String> commands = TextApi.multilineCommands(text);
+    if (next.batch && commands.size() > 1) {
+      line("idel> " + text, "cmd");
+      startBatch(commands);
+    } else { execute(text, true); }
+  }
+
+  public void startBatch(List<String> commands) {
+    line("batch: " + commands.size() + " step(s)", "muted");
+    batches.add({ "commands": commands, "next": 0 });
+    nextStep();
+  }
+
+  public void nextStep() {
+    Json batch = batches.get(batches.size() - 1);
+    List<String> commands = batch.commands;
+    if (batch.next >= commands.size()) {
+      batches.remove(batch);
+      finished(true);
+      return;
+    }
+    String command = commands.get(batch.next);
+    batch.next = batch.next + 1;
+    line("batch " + batch.next + "/" + commands.size() + "> " + command, "muted");
+    execute(command, false);
+  }
+
+  /** What comes after a command: the next step of its batch, or the prompt. */
+  public void finished(boolean ok) {
+    if (batches.size() > 0) {
+      if (ok) {
+        nextStep();
+        return;
+      }
+      Json batch = batches.get(batches.size() - 1);
+      int left = batch.commands.size() - batch.next;
+      if (left > 0) { line("batch stopped at step " + batch.next + "; " + left + " step(s) skipped", "err"); }
+      batches.remove(batch);
+      finished(false);
+      return;
+    }
+    Json next = session();
+    next.running = false;
+    Stores.use("session").set(next);
+    Composables.useEventBus("idel.logs").emit({});
+    PageApi.focus("input");
+  }
+
+  public void execute(String command, boolean echo) {
+    if (TextApi.isSingleLocalClearCommand(command)) {
+      clear(command);
+      finished(true);
+      return;
+    }
+    if (echo) { line("idel> " + command, "cmd"); }
+    Json seen = { "ok": false };
+    ServerApi.stream("/api/run/stream", { "command": command, "dryRun": false }, (event, data) -> {
+      if (event == "text" && echo && data.text != null && data.text.trim() != "") { markdown(data.text); }
+      if (event == "outcome") {
+        seen.ok = data.record != null && (data.record.result == "success" || data.record.result == "dry_run");
+        outcome(data);
+        askToApprove(command, data);
+      }
+      if (event == "batch_start") { line("batch: " + data.commands.size() + " step(s)", "muted"); }
+      if (event == "batch_step") { line("batch " + data.index + "/" + data.total + "> " + data.command, "muted"); }
+      if (event == "batch_stop") {
+        seen.ok = false;
+        line("batch stopped at step " + data.index + "; " + (data.total - data.index) + " step(s) skipped", "err");
+      }
+      if (event == "error") {
+        seen.ok = false;
+        line("Error: " + (data.error ? data.error : "unknown"), "err");
+      }
+      if (event == "closed") { finished(seen.ok); }
+    });
+  }
+
+  // Result cards
+
+  public void outcome(Json found) {
+    if (found == null || found.record == null) { return; }
+    Json record = found.record;
+    String risk = found.risk == null || !List.of("LOW", "MEDIUM", "HIGH", "CRITICAL").contains(found.risk.level) ? "LOW" : found.risk.level;
+    String result = record.result ? record.result : "unknown";
+    String action = found.decision == null || found.decision.action == null ? "unknown" : found.decision.action;
+    String said = describe(result);
+    add({
+      "kind": "outcome",
+      "cls": "line execution-review review-" + risk.toLowerCase(),
+      "title": record.command ? record.command : "Execution result",
+      "risk": risk,
+      "action": action.replaceAll("_", " "),
+      "result": result,
+      "resultName": result.replaceAll("_", " "),
+      "resultClass": "execution-result " + (List.of("blocked_before_execution", "failed").contains(result) ? "err" : List.of("success", "dry_run").contains(result) ? "ok" : ""),
+      "translation": translationOf(found.plan),
+      "said": said,
+      "open": risk == "HIGH" || risk == "CRITICAL" || result == "blocked_before_execution",
+      "reason": found.decision == null || !found.decision.reason ? "No additional policy reason was provided." : found.decision.reason,
+      "findings": found.risk == null || found.risk.findings == null ? [] : found.risk.findings,
+      "affected": record.affectedPathsEstimate == null ? "" : "Affected paths (estimate): " + record.affectedPathsEstimate,
+      "stdout": found.result == null || found.result.stdout == null ? "" : found.result.stdout.replaceAll("\\n$", ""),
+      "stdoutClass": found.result != null && found.result.simulated ? "muted" : "text",
+      "stderr": found.result == null || found.result.stderr == null ? "" : found.result.stderr.replaceAll("\\n$", "")
+    });
+    announce(record.command + ". " + said);
+  }
+
+  @Computed private String translationOf(Json plan) {
+    if (plan == null) { return ""; }
+    if (plan.command == "@node") { return plan.describe ? plan.describe : ""; }
+    String text = plan.command;
+    if (plan.argv != null) {
+      for (String arg : plan.argv) { text = text + " " + arg; }
+    }
+    return text;
+  }
+
+  @Computed private String describe(String result) {
+    if (result == "success") { return "✓ executed."; }
+    if (result == "dry_run") { return "dry run. No files were changed."; }
+    if (result == "blocked_before_execution") { return "BLOCKED. No files were changed."; }
+    if (result == "approval_required") { return "approval required — re-run with confirmation."; }
+    if (result == "failed") { return "failed."; }
+    return result;
+  }
+
+  // Approving a command that the policy holds back
+
+  public void askToApprove(String command, Json found) {
+    if (!found.approvalId || found.record == null || found.record.result != "approval_required") { return; }
+    waiting(1);
+    add({ "kind": "approval", "cls": "line approval", "text": "Approve this command? ", "approvalId": found.approvalId, "decided": false });
+  }
+
+  public void waiting(int change) {
+    Json next = session();
+    next.pendingApprovals = Math.max(0, next.pendingApprovals + change);
+    Stores.use("session").set(next);
+  }
+
+  public void decide(Json row, boolean approve) {
+    if (row.decided) { return; }
+    row.decided = true;
+    row.cls = "line approval decided";
+    row.text = approve ? "Approved — running… " : "Declined. ";
+    waiting(-1);
+    ServerApi.call("POST", "/api/run/approve", { "approvalId": row.approvalId, "approve": approve }, (status, data) -> {
+      if (status == 200) { outcome(data); }
+      else { line("Approval failed: " + (data.error ? data.error : "HTTP " + status), "err"); }
+      Composables.useEventBus("idel.logs").emit({});
+    });
+  }
+}
+</code>

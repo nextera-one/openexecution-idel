@@ -1,0 +1,11 @@
+<template>
+  <div v-for="block in row.blocks" :class="block.quote > 0 ? 'md-block md-quote' : 'md-block'" :style="block.quote > 1 ? 'margin-left:' + (block.quote - 1) + 'rem' : ''">
+    <p v-if="block.kind == 'paragraph'"><j-include src="one/nextera/idel/components/Spans.jvl"></j-include></p>
+    <div v-if="block.kind == 'heading'" role="heading" :aria-level="block.level" :class="'md-heading md-h' + block.level"><j-include src="one/nextera/idel/components/Spans.jvl"></j-include></div>
+    <hr v-if="block.kind == 'rule'">
+    <div v-if="block.kind == 'code'" class="md-code-wrap">
+      <pre><code><span v-for="piece in block.pieces" data-jv-class="piece.cls" data-jv-text="piece.text"></span></code></pre>
+      <j-button class="line-action md-code-copy" title="Copy code" data-jvl-on-click="copy(block)">{{ block.copied ? block.copied : 'Copy' }}</j-button>
+    </div>
+  </div>
+</template>

@@ -5,6 +5,7 @@ import {
   authorizedRequestOptions,
   normalizeApiBase,
   readBootstrapApiToken,
+  readServerEvents,
 } from "./public/api-client.js";
 
 describe("web API client", () => {
@@ -36,5 +37,19 @@ describe("web API client", () => {
         : null,
     };
     expect(readBootstrapApiToken(placeholder)).toBe("");
+  });
+
+  it("reads server events that arrive in pieces", async () => {
+    const parts = ["event: te", 'xt\ndata: {"text":"é', '"}\n', "\nevent: broken\ndata: {\n\nevent: done\n\nevent: cut"];
+    const body = new ReadableStream({
+      start(controller) {
+        // One byte at a time, so letters of several bytes are split too.
+        for (const byte of new TextEncoder().encode(parts.join(""))) controller.enqueue(new Uint8Array([byte]));
+        controller.close();
+      },
+    });
+    const events = [];
+    await readServerEvents(body, (name, data) => events.push([name, data]));
+    expect(events).toEqual([["text", { text: "é" }], ["broken", {}], ["done", {}]]);
   });
 });

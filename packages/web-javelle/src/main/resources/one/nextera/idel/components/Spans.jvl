@@ -1,0 +1,3 @@
+<template>
+  <span v-for="span in block.spans"><a v-if="span.href" :href="span.href" target="_blank" rel="noreferrer noopener"><span v-for="run in span.runs"><strong v-if="run.strong" data-jv-text="run.text"></strong><span v-else data-jv-text="run.text"></span></span></a></span>
+</template>

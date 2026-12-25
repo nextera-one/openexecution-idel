@@ -1,0 +1,160 @@
+<template>
+  <j-page data-jv-component="terminal-page">
+    <header class="term-bar">
+      <a href="/" class="brand small">OpenExecution<span class="brand-dot">·</span>IDEL</a>
+      <span id="status" :class="'term-status ' + (session.online ? 'online' : 'offline')" :title="session.server">{{ session.status }}</span>
+      <span class="term-modes">
+        <j-button id="mode-idel" :class="session.mode == 'idel' ? 'mode-btn active' : 'mode-btn'" title="Type IDEL commands" data-jvl-on-click="setMode('idel')">IDEL</j-button>
+        <j-button id="mode-ask" :class="session.mode == 'ask' ? 'mode-btn active' : 'mode-btn'" title="Ask AI in natural language" data-jvl-on-click="setMode('ask')">Ask AI</j-button>
+      </span>
+    </header>
+
+    <main class="term-main">
+      <div class="workspace-tabs">
+        <div id="tabs" class="workspace-tab-list" role="tablist" aria-label="Workspace tabs">
+          <div v-for="tab in session.tabs" :key="tab.id" :id="tab.id" role="tab" :class="tabClass(tab)" :title="tab.title" :aria-selected="tab.id == session.tabId ? 'true' : 'false'" :aria-controls="tab.id + '-panel'" :tabindex="tab.id == session.tabId ? 0 : -1" data-jvl-on-click="show(tab)" data-jvl-on-keydown="tabKey(tab, $event)">
+            <span class="tab-label">{{ tab.title }}</span>
+            <j-button v-if="canClose(tab)" class="tab-close" :aria-label="'Close ' + tab.title" data-jvl-on-click.stop="close(tab)">x</j-button>
+          </div>
+        </div>
+        <j-button id="new-terminal" class="tab-new" title="New terminal" aria-label="New IDEL terminal" data-jvl-on-click="addTerminal">+</j-button>
+      </div>
+      <div v-for="tab in session.tabs" :key="tab.id" class="pane-slot">
+        <j-component src="one/nextera/idel/components/TerminalPane.jvl" :tab="tab" :active="tab.id == session.tabId"></j-component>
+      </div>
+      <div class="sr-only" id="terminal-announcer" role="status" aria-live="polite">{{ announced }}</div>
+      <j-component src="one/nextera/idel/components/CommandBox.jvl"></j-component>
+    </main>
+
+    <j-component src="one/nextera/idel/components/AuditTrail.jvl"></j-component>
+  </j-page>
+</template>
+
+<code lang="java">
+import io.javelle.plugins.nativebridge.Json;
+import one.nextera.idel.components.npm.page.PageApi;
+import one.nextera.idel.components.npm.server.ServerApi;
+
+/** The frame around the parts: server status, modes, and the workspace tabs. */
+@Component("terminal-page")
+public final class TerminalPage {
+  @State private String announced = "";
+  @State private int tabCount = 1;
+  @State private int terminalCount = 1;
+
+  @Computed private Json session() { return Stores.use("session").get(); }
+
+  @OnMounted
+  public void begin() {
+    Composables.useEventBus("idel.announce").on(event -> { announced = event.text; });
+    refreshHealth();
+    PageApi.focus("input");
+  }
+
+  public void refreshHealth() {
+    ServerApi.call("GET", "/api/health", null, (status, health) -> {
+      Json next = session();
+      next.online = status == 200 && health.ok == true;
+      if (next.online) {
+        next.status = "● online · idel " + health.version;
+        next.server = Location.origin();
+        next.platform = health.platform;
+        next.nativeAvailable = health.nativeAvailable != false;
+        next.aiAvailable = health.agentAvailable != false;
+        next.aiProvider = health.agentProvider == null ? "" : health.agentProvider;
+        next.aiProviders = health.agentProviders == null ? [] : health.agentProviders;
+      } else {
+        next.status = "○ offline: start `idel serve`";
+        next.server = health.error == null ? "HTTP " + status : health.error;
+        next.nativeAvailable = false;
+        next.aiAvailable = false;
+      }
+      if (!next.aiAvailable) { next.mode = "idel"; }
+      Stores.use("session").set(next);
+    });
+  }
+
+  public void setMode(String mode) {
+    Json next = session();
+    next.mode = mode == "ask" && !next.aiAvailable ? "idel" : mode;
+    next.tabId = next.terminalId;
+    Stores.use("session").set(next);
+    PageApi.focus("input");
+  }
+
+  @Computed private String tabClass(Json tab) {
+    return "workspace-tab" + (tab.id == session().tabId ? " active" : "") + (tab.dirty == true ? " dirty" : "") + (tab.type == "native" ? " native-tab" : "");
+  }
+
+  /** One IDEL terminal always stays. */
+  @Computed private boolean canClose(Json tab) {
+    int terminals = 0;
+    for (Json other : session().tabs) {
+      if (other.type == "terminal") { terminals = terminals + 1; }
+    }
+    return tab.type != "terminal" || terminals > 1;
+  }
+
+  public void addTerminal() {
+    tabCount = tabCount + 1;
+    terminalCount = terminalCount + 1;
+    Json tab = { "id": "tab-" + tabCount, "type": "terminal", "title": "Terminal " + terminalCount, "history": [], "recalled": -1 };
+    List<Json> tabs = session().tabs;
+    tabs.add(tab);
+    show(tab);
+  }
+
+  public void show(Json tab) {
+    Json next = session();
+    next.tabId = tab.id;
+    if (tab.type == "terminal") { next.terminalId = tab.id; }
+    Stores.use("session").set(next);
+    PageApi.focus("input");
+  }
+
+  public void close(Json tab) {
+    if (!canClose(tab)) { return; }
+    Json next = session();
+    List<Json> left = [];
+    int index = 0;
+    for (Json other : next.tabs) {
+      if (other.id == tab.id) { index = left.size(); } else { left.add(other); }
+    }
+    next.tabs = left;
+    if (next.terminalId == tab.id) {
+      for (Json other : left) {
+        if (other.type == "terminal") { next.terminalId = other.id; break; }
+      }
+    }
+    if (next.tabId == tab.id) {
+      Json neighbour = left.get(Math.min(index, left.size() - 1));
+      next.tabId = tab.type == "editor" ? next.terminalId : neighbour.id;
+      if (neighbour.type == "terminal") { next.terminalId = next.tabId; }
+    }
+    Stores.use("session").set(next);
+    PageApi.focus("input");
+  }
+
+  public void tabKey(Json tab, Object event) {
+    if (event.target.id != tab.id) { return; }
+    List<Json> tabs = session().tabs;
+    int index = tabs.indexOf(tab);
+    int to = -1;
+    if (event.key == "ArrowRight") { to = (index + 1) % tabs.size(); }
+    if (event.key == "ArrowLeft") { to = (index - 1 + tabs.size()) % tabs.size(); }
+    if (event.key == "Home") { to = 0; }
+    if (event.key == "End") { to = tabs.size() - 1; }
+    if (event.key == "Enter" || event.key == " ") { to = index; }
+    if (event.key == "Delete") {
+      PageApi.hold(event);
+      close(tab);
+      return;
+    }
+    if (to < 0) { return; }
+    PageApi.hold(event);
+    Json target = tabs.get(to);
+    show(target);
+    PageApi.focus(target.id);
+  }
+}
+</code>

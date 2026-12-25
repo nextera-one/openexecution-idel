@@ -1,0 +1,51 @@
+/* What the shared stylesheet (terminal.css) does not know: the Javelle elements. */
+
+/* These hold parts of the page and take no place in its layout. */
+#app,
+.idel-app,
+j-page,
+.pane-slot,
+.command-box,
+.review-parts,
+.approval-parts {
+  display: contents;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+/* A j-button looks like a plain button until a class says otherwise. */
+:where(j-button) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  cursor: pointer;
+  user-select: none;
+  white-space: nowrap;
+}
+
+:where(j-button[aria-disabled="true"]) {
+  cursor: default;
+  opacity: 0.5;
+}
+
+/* Fields are drawn by the native control inside. */
+.j-field,
+.j-field__control {
+  display: contents;
+}
+
+/* Templates have line breaks between elements; only text keeps its own. */
+.line {
+  white-space: normal;
+}
+
+.line-body {
+  white-space: pre-wrap;
+}
+
+.markdown-body {
+  white-space: normal;
+}

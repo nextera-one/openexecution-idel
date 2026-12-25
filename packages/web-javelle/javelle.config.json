@@ -1,0 +1,12 @@
+{
+  "appName": "IDEL Terminal",
+  "artifactId": "idel-web-javelle",
+  "appVersion": "1.1.0",
+  "sourcePackage": "one.nextera.idel",
+  "pageFormat": "jvl",
+  "groupId": "one.nextera.idel",
+  "javelleVersion": "1.0.3",
+  "javelleRepository": "https://maven.nextera.one/releases",
+  "boot": ["one.nextera.idel.boot.RouterBoot"],
+  "modes": { "web": { "enabled": true } }
+}
