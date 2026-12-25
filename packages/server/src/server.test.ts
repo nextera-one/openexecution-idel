@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeAll, afterEach, afterAll, vi } from "vitest";
 import { mkdtemp, readFile, rm, writeFile, mkdir, readdir, symlink } from "node:fs/promises";
 import { request as httpRequest } from "node:http";
+import { connect } from "node:net";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
@@ -1176,6 +1177,25 @@ describe("startServer — enabled native terminal boundary", () => {
       expect(unauthorized.status).toBe(401);
     } finally {
       await nativeServer.close();
+    }
+  });
+
+  it("closes although a browser holds a connection it never used", async () => {
+    const spareServer = await startServer({
+      runtime: new Runtime({ registry, policy: defaultPolicy() }),
+      port: 0,
+      cwd: await sandbox(),
+    });
+    const spare = connect(spareServer.port, "127.0.0.1");
+    try {
+      const ended = new Promise((resolve) => spare.once("close", resolve));
+      await new Promise((resolve) => spare.once("connect", resolve));
+      // The server has seen the spare connection once it answers one opened later.
+      expect((await fetch(`${spareServer.url}/api/health`)).ok).toBe(true);
+      await spareServer.close();
+      await ended;
+    } finally {
+      spare.destroy();
     }
   });
 

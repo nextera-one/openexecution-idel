@@ -2,7 +2,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { readFile, stat } from "node:fs/promises";
 import { extname, join, normalize, resolve, sep } from "node:path";
-import { isIP, type AddressInfo } from "node:net";
+import { isIP, type AddressInfo, type Socket } from "node:net";
 import { platform } from "node:os";
 
 import { TerminalService, ServiceError, batchStepSucceeded } from "./service.js";
@@ -235,7 +235,11 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   const approvals = new PendingApprovals();
   const runApprovals = new PendingRunApprovals();
 
+  // Browsers open spare connections. Node does not count one as idle before its
+  // first request, so closing the server would wait for it without end.
+  const unusedSockets = new Set<Socket>();
   const httpServer = createServer((req, res) => {
+    unusedSockets.delete(req.socket);
     handle(req, res, service, {
       cors,
       staticDir,
@@ -274,6 +278,11 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     });
   });
 
+  httpServer.on("connection", (socket) => {
+    unusedSockets.add(socket);
+    socket.once("close", () => unusedSockets.delete(socket));
+  });
+
   await new Promise<void>((resolveListen, reject) => {
     httpServer.once("error", reject);
     httpServer.listen(opts.port ?? DEFAULT_PORT, host, () => {
@@ -297,6 +306,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       const closed = new Promise<void>((resolveClose, reject) =>
         httpServer.close((err) => (err ? reject(err) : resolveClose())),
       );
+      for (const socket of unusedSockets) socket.destroy();
       // The process may end right after this, so the shells' exits must be logged by then.
       await Promise.all([nativeTerminals.closeAll(), closed]);
       await service.nativeAuditsWritten();
