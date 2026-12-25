@@ -38,3 +38,8 @@ const EXAMPLES = {
 export function platformExamples(platform) {
   return EXAMPLES[platform] ?? EXAMPLES.linux;
 }
+
+/** Whether Ctrl+C copies on the computer of the user. On a Mac that is Cmd+C, and Ctrl+C only interrupts. */
+export function ctrlCopies(platform = navigator.platform) {
+  return !platform.startsWith("Mac");
+}

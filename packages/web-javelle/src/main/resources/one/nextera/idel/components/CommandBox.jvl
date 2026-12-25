@@ -327,8 +327,9 @@ public final class CommandBox {
       return;
     }
     if (control && letter == "c") {
-      // With text selected, the key copies as everywhere else.
-      if (typed == "" && !listed || PageApi.cursor("input") != PageApi.selectionEnd("input")) { return; }
+      // With text selected, the key copies where it does so everywhere else.
+      boolean selected = PageApi.cursor("input") != PageApi.selectionEnd("input");
+      if (typed == "" && !listed || selected && TextApi.ctrlCopies()) { return; }
       PageApi.hold(event);
       setLine("");
       Composables.useEventBus("idel.line").emit({ "text": "^C", "cls": "muted" });

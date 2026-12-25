@@ -50,6 +50,13 @@ jobs:
       - name: Build
         run: pnpm build
 
+      # A new Windows machine needs 10 to 20 seconds to start Windows PowerShell for
+      # the first time, which would count against the first test that runs a command.
+      - name: Start Windows PowerShell for the first time
+        if: runner.os == 'Windows'
+        shell: bash
+        run: for start in first second; do echo "$start"; time powershell.exe -NoProfile -NonInteractive -Command "Get-ChildItem | Out-Null"; done
+
       - name: Test
         run: pnpm test
 
@@ -123,6 +130,13 @@ jobs:
 
       - name: Build
         run: pnpm build && pnpm build:javelle
+
+      # A new Windows machine needs 10 to 20 seconds to start Windows PowerShell for
+      # the first time, which would count against the first test that runs a command.
+      - name: Start Windows PowerShell for the first time
+        if: runner.os == 'Windows'
+        shell: bash
+        run: for start in first second; do echo "$start"; time powershell.exe -NoProfile -NonInteractive -Command "Get-ChildItem | Out-Null"; done
 
       - name: Test in a browser
         run: pnpm test:browser:javelle

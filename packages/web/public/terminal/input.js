@@ -25,6 +25,7 @@ import {
 } from "./completion.js";
 import { $, completionsEl, form, input, modeAskBtn, newNativeTerminalBtn } from "./dom.js";
 import { runEditorCommand } from "./editor.js";
+import { ctrlCopies } from "../text/platform.js";
 import { renderKnowledgeBase } from "./knowledge.js";
 import { runLearnCommand } from "./learn.js";
 import { createNativeTerminalTab, queueNativeInput } from "./native-terminal.js";
@@ -337,8 +338,8 @@ export function initInput() {
       return;
     }
     if (e.ctrlKey && !e.metaKey && e.key.toLowerCase() === "c") {
-      // With text selected, the key copies as everywhere else.
-      if (input.selectionStart !== input.selectionEnd) return;
+      // With text selected, the key copies where it does so everywhere else.
+      if (input.selectionStart !== input.selectionEnd && ctrlCopies()) return;
       if (input.value.length > 0 || !completionsEl.hidden) {
         e.preventDefault();
         input.value = "";

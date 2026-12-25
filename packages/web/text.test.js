@@ -25,7 +25,7 @@ import { findMatches, nextMatch, replaceMatches, selectedMatch } from "./public/
 import { highlightLines, highlightPieces, languageForPath } from "./public/text/highlight.js";
 import { markdownBlocks } from "./public/text/markdown.js";
 import { needsPasteCheck, pastePreview } from "./public/text/paste.js";
-import { platformExamples, platformLabel } from "./public/text/platform.js";
+import { ctrlCopies, platformExamples, platformLabel } from "./public/text/platform.js";
 import { knownProviders, pickProvider, providerLabel } from "./public/text/providers.js";
 import { redactSecrets } from "./public/text/redact.js";
 import { searchRecords, terminalRecords, turnRecords } from "./public/text/search.js";
@@ -434,6 +434,10 @@ describe("pastes into a shell", () => {
 });
 
 describe("server facts", () => {
+  it("knows where Ctrl+C copies", () => {
+    expect(["Win32", "Linux x86_64", "MacIntel"].map((name) => ctrlCopies(name))).toEqual([true, true, false]);
+  });
+
   it("names systems and gives their examples", () => {
     expect(platformLabel("win32")).toMatch(/Windows/);
     expect(platformExamples("darwin").packages).not.toEqual(platformExamples("linux").packages);

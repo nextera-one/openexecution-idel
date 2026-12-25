@@ -136,7 +136,8 @@ describe("web terminal", { concurrency: 4 }, () => {
     await page.click("#batch-toggle");
     await input.fill(Array(30).fill("show.path").join("\n"));
     await input.press("Control+Enter");
-    await visible(results.nth(29));
+    // In thirds, because every step starts a program, which takes Windows about half a second.
+    for (const last of [9, 19, 29]) await visible(results.nth(last));
     assert.deepEqual(await steps(), from(1, 30));
     // The newest result is in view, not below the edge.
     await page.waitForFunction(() => {
@@ -155,20 +156,27 @@ describe("web terminal", { concurrency: 4 }, () => {
     assert.match(await results.last().textContent(), /list\.folder/);
   });
 
-  check("copies selected text with Ctrl+C, and otherwise empties the line", {}, async ({ page, input }) => {
+  check("copies selected text with the copy key, and otherwise empties the line with Ctrl+C", {}, async ({ page, input }) => {
     const pressed = () => page.locator(".term-output .line", { hasText: "^C" }).count();
     await input.fill("show.path");
-    await page.keyboard.press("Control+a");
-    await page.keyboard.press("Control+c");
+    await page.keyboard.press("ControlOrMeta+a");
+    await page.keyboard.press("ControlOrMeta+c");
     assert.equal(await input.inputValue(), "show.path");
     assert.equal(await pressed(), 0);
-    await page.keyboard.press("End");
+    await page.keyboard.press("ArrowRight");
     await page.keyboard.press("ControlOrMeta+v");
     assert.equal(await input.inputValue(), "show.pathshow.path");
     // As with Caps Lock on.
     await page.keyboard.press("Control+C");
     await page.waitForFunction(() => document.getElementById("input").value === "");
     assert.equal(await pressed(), 1);
+    // On a Mac the key copies nothing, so it empties the line even with text selected.
+    await page.evaluate(() => Object.defineProperty(navigator, "platform", { value: "MacIntel" }));
+    await input.fill("show.path");
+    await page.keyboard.press("ControlOrMeta+a");
+    await page.keyboard.press("Control+c");
+    await page.waitForFunction(() => document.getElementById("input").value === "");
+    assert.equal(await pressed(), 2);
   });
 
   check("opens and closes tabs with the keyboard", {}, async ({ page, run, results }) => {
