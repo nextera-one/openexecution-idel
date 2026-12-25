@@ -1043,6 +1043,8 @@ describe("startServer — authenticated API boundary", () => {
       expect(boot.headers.get("cache-control")).toBe("no-store");
       expect(boot.headers.get("referrer-policy")).toBe("no-referrer");
       expect(boot.headers.get("content-security-policy")).toContain("script-src 'self'");
+      // The VS Code panel stays blank unless both the panel and the window around it may show the page.
+      expect(boot.headers.get("content-security-policy")).toContain("frame-ancestors 'self' vscode-webview: vscode-file://vscode-app ");
       expect(boot.headers.get("permissions-policy")).toContain("camera=()");
     } finally {
       await server.close();

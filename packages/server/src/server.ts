@@ -1489,7 +1489,8 @@ async function serveStatic(
       "connect-src 'self' http://127.0.0.1:* http://localhost:*",
       "object-src 'none'",
       "base-uri 'none'",
-      "frame-ancestors 'self' vscode-webview: https://*.vscode-webview.net",
+      // Every frame around the page counts: VS Code's panel, and the VS Code window that holds it.
+      "frame-ancestors 'self' vscode-webview: vscode-file://vscode-app https://*.vscode-webview.net",
       "form-action 'self'",
     ].join("; "),
     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=(), usb=()",
