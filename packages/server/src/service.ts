@@ -2,7 +2,8 @@ import { hostname, userInfo, platform } from "node:os";
 import { relative } from "node:path";
 
 import { splitBatch } from "@openexecution/parser";
-import type { Runtime } from "@openexecution/runtime";
+import { redactString } from "@openexecution/openlogs";
+import { complete, type Runtime, type Suggestion } from "@openexecution/runtime";
 import type {
   AdapterArgSpec,
   AdapterName,
@@ -19,7 +20,6 @@ import type {
   RuntimePreview,
 } from "@openexecution/types";
 
-import { complete } from "./complete.js";
 import {
   canonicalWorkspaceRoot,
   resolveWorkspaceCwd,
@@ -92,6 +92,25 @@ export interface CompleteRequest {
   /** Directory to resolve `path=` value completions against. */
   cwd?: string;
 }
+
+/** What is typed so far, to suggest what comes next. */
+export interface SuggestRequest {
+  line?: string;
+  cwd?: string;
+  limit?: number;
+}
+
+/** Everything an AI provider is given to predict the next command. */
+export interface AiSuggestContext {
+  platform: string;
+  /** Recent commands with their outcome, oldest first. Already secret-redacted; never output or folders. */
+  recent: { command: string; succeeded: boolean }[];
+  /** The unfinished line, or empty. */
+  typed: string;
+}
+
+/** Returns raw proposals; {@link TerminalService.suggestWithAi} decides which are fit to show. */
+export type AiSuggester = (context: AiSuggestContext) => Promise<string[]>;
 
 /** A non-executing command preview request for live UI risk indicators. */
 export interface PreviewRequest {
@@ -246,6 +265,49 @@ export class TerminalService {
   complete(req: CompleteRequest): string[] {
     const cwd = this.workspaceCwd(req.cwd);
     return complete(req.input, this.runtime.reg, cwd, this.baseCwd);
+  }
+
+  /** Offline suggestions from the person's own history. Nothing runs. */
+  async suggest(req: SuggestRequest): Promise<Suggestion[]> {
+    const limit = Math.min(Math.max(Math.trunc(Number(req.limit ?? 5)) || 5, 1), 20);
+    return this.runtime.suggest({ line: String(req.line ?? ""), cwd: this.workspaceCwd(req.cwd), limit });
+  }
+
+  /**
+   * Ask an AI provider for the next command. The model sees recent commands and
+   * nothing else. Only known, valid commands of low or medium risk come back,
+   * as text for the person to accept.
+   */
+  async suggestWithAi(ask: AiSuggester, req: SuggestRequest = {}): Promise<string[]> {
+    const typed = String(req.line ?? "").trimStart();
+    const cwd = this.workspaceCwd(req.cwd);
+    const history = await this.runtime.history();
+    const proposals = await ask({
+      platform: platform(),
+      recent: history.slice(-20).map(({ command, succeeded }) => ({ command, succeeded })),
+      typed: redactString(typed),
+    });
+    const fit: string[] = [];
+    for (const proposal of proposals) {
+      const command = proposal.trim();
+      if (fit.length === 3) break;
+      if (!command || command.length > 300 || /[\r\n]/u.test(command) || /^[!?]/u.test(command)) continue;
+      if (!command.startsWith(typed) || command === typed || fit.includes(command)) continue;
+      if (await this.isFitToSuggest(command, cwd)) fit.push(command);
+    }
+    return fit;
+  }
+
+  private async isFitToSuggest(command: string, cwd: string): Promise<boolean> {
+    try {
+      const steps = splitBatch(command);
+      if (steps.length !== 1) return false;
+      const { risk, decision } = await this.previewOne({ command, cwd });
+      return (risk.level === "LOW" || risk.level === "MEDIUM") &&
+        (decision.action === "allow" || decision.action === "warn");
+    } catch {
+      return false;
+    }
   }
 
   /** Load a file for the browser editor via the audited runtime read path. */

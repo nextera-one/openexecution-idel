@@ -24,6 +24,9 @@ export type {
   PreviewRequest,
   BatchPreviewResult,
   CompleteRequest,
+  SuggestRequest,
+  AiSuggestContext,
+  AiSuggester,
   EditorOpenRequest,
   EditorSaveRequest,
   EditorOpenResponse,
@@ -51,4 +54,4 @@ export type {
   StartNativeTerminalRequest,
 } from "./native-terminal.js";
 
-export { complete } from "./complete.js";
+export { complete } from "@openexecution/runtime";

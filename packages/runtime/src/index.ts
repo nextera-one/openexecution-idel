@@ -24,6 +24,10 @@
 
 export { AuditAppendError, Runtime } from "./runtime.js";
 export type { RuntimeOptions, ApprovalHandler } from "./runtime.js";
+export { complete, completionFragment, isWithinWorkspace } from "./complete.js";
+export { expandShorthand } from "./shorthand.js";
+export { pastCommands, suggest } from "./suggest.js";
+export type { PastCommand, SuggestOptions, Suggestion } from "./suggest.js";
 export {
   formatDecision,
   formatRisk,

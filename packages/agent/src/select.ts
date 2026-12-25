@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 
-import type { TerminalService } from "@openexecution/server";
+import type { AiSuggester, TerminalService } from "@openexecution/server";
 
 import { IdelAgent, type AgentApproval, type AgentEvent } from "./agent.js";
 import { GeminiApiProvider, OpenAiApiProvider } from "./api-providers.js";
@@ -10,6 +10,7 @@ import { cliSystemPrompt } from "./tools.js";
 /** The common surface every hosted AI provider satisfies. */
 export interface AgentLike {
   ask(intent: string, approve?: AgentApproval): AsyncGenerator<AgentEvent, void, unknown>;
+  suggest: AiSuggester;
 }
 
 /** Legacy names `cli` and `api` mean Claude CLI and Anthropic API. */
@@ -80,8 +81,7 @@ export function createAgentForProvider(opts: SelectOptions & { force: ProviderKi
       ...(opts.model ? { model: opts.model } : {}),
     });
   }
-  const system = cliSystemPrompt(opts.service);
-  const providerFactory = () => kind === "openai"
+  const providerFactory = (system = cliSystemPrompt(opts.service)) => kind === "openai"
     ? new OpenAiApiProvider({ system, model: opts.model, apiKey: opts.apiKey })
     : new GeminiApiProvider({
         system,

@@ -1,12 +1,13 @@
 import Anthropic from "@anthropic-ai/sdk";
-import { ServiceError, type TerminalService } from "@openexecution/server";
+import { ServiceError, type AiSuggestContext, type TerminalService } from "@openexecution/server";
 import type { RuntimeOutcome } from "@openexecution/types";
 
 import {
   isModelProposedNative,
   MODEL_NATIVE_REJECTION,
 } from "./command-boundary.js";
-import { AGENT_TOOLS, systemPrompt } from "./tools.js";
+import { parsePlan } from "./provider.js";
+import { AGENT_TOOLS, suggestSystemPrompt, systemPrompt } from "./tools.js";
 
 /**
  * Default model for command planning. The best coding/agent model — see the
@@ -14,6 +15,23 @@ import { AGENT_TOOLS, systemPrompt } from "./tools.js";
  * (e.g. claude-haiku-4-5 for a one-shot NL→IDEL translation with no tool loop).
  */
 const DEFAULT_MODEL = "claude-opus-4-8";
+
+const SUGGESTION_SCHEMA = {
+  type: "object",
+  properties: {
+    commands: {
+      type: "array",
+      items: {
+        type: "object",
+        properties: { command: { type: "string" } },
+        required: ["command"],
+        additionalProperties: false,
+      },
+    },
+  },
+  required: ["commands"],
+  additionalProperties: false,
+};
 
 /** A streamed step the loop emits so a UI (CLI or SSE) can show progress. */
 export type AgentEvent =
@@ -87,6 +105,26 @@ export class IdelAgent {
         cache_control: { type: "ephemeral" },
       },
     ];
+  }
+
+  /** Propose up to three next commands. One short request, no tools, nothing runs. */
+  async suggest(context: AiSuggestContext): Promise<string[]> {
+    let res: Anthropic.Message;
+    try {
+      res = await this.client.messages.create({
+        model: this.model,
+        max_tokens: 4000,
+        output_config: { effort: "low", format: { type: "json_schema", schema: SUGGESTION_SCHEMA } },
+        system: [{ type: "text", text: suggestSystemPrompt(this.service), cache_control: { type: "ephemeral" } }],
+        messages: [{ role: "user", content: JSON.stringify(context) }],
+      });
+    } catch (err) {
+      throw new Error(anthropicError(err), { cause: err });
+    }
+    // A refusal, a cut-off reply, or one that missed the schema is no suggestion.
+    if (res.stop_reason !== "end_turn") return [];
+    const text = res.content.map((block) => (block.type === "text" ? block.text : "")).join("");
+    return parsePlan(text).commands.map(({ command }) => command);
   }
 
   /**

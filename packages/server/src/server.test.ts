@@ -52,6 +52,47 @@ function makeService(cwd: string, opts: { noNative?: boolean } = {}): TerminalSe
 // TerminalService
 // ---------------------------------------------------------------------------
 
+describe("TerminalService.suggestWithAi", () => {
+  async function withHistory(lines: string[]): Promise<TerminalService> {
+    const cwd = await sandbox();
+    const runtime = new Runtime({
+      registry,
+      policy: defaultPolicy(),
+      logWriter: new OpenLogWriter({ path: join(cwd, "log.jsonl"), keyPath: join(cwd, "key.json") }),
+    });
+    const service = new TerminalService({ runtime, cwd });
+    for (const command of lines) await service.run({ command, origin: "api" });
+    return service;
+  }
+
+  it("sends commands and outcomes only, with secrets removed", async () => {
+    const service = await withHistory(["create.file name=a.txt", "read.file name=missing.txt"]);
+    let sent: unknown;
+    await service.suggestWithAi(async (context) => { sent = context; return []; }, { line: "set.env name=X value=ghp_0123456789abcdefghijABCDEFGHIJ012345" });
+    expect(sent).toEqual({
+      platform: process.platform,
+      recent: [
+        { command: "create.file name=a.txt", succeeded: true },
+        { command: "read.file name=missing.txt", succeeded: false },
+      ],
+      typed: expect.stringMatching(/REDACTED/),
+    });
+  });
+
+  it("shows only valid, low-impact commands that continue the line", async () => {
+    const service = await withHistory(["create.file name=a.txt"]);
+    const propose = (commands: string[], line = "") => service.suggestWithAi(async () => commands, { line });
+    expect(await propose([
+      "remove.file name=a.txt", "! rm -rf /", "format.disk name=sda", "read.file", "? delete it",
+      "read.file name=a.txt && remove.file name=a.txt", "read.file name=a.txt\nremove.file name=a.txt",
+      " read.file name=a.txt ", "read.file name=a.txt", "list.folder",
+    ])).toEqual(["read.file name=a.txt", "list.folder"]);
+    expect(await propose(["list.folder", "read.file name=a.txt"], "read")).toEqual(["read.file name=a.txt"]);
+    // Checking a proposal neither runs nor records it.
+    expect(await service.logs()).toHaveLength(1);
+  });
+});
+
 describe("TerminalService.registry", () => {
   it("returns the full command catalog with risk + params", async () => {
     const svc = makeService(await sandbox());
@@ -677,6 +718,27 @@ describe("startServer (HTTP)", () => {
     });
     const body = (await res.json()) as string[];
     expect(body).toContain("create.file");
+  });
+
+  it("POST /api/suggest offers shorthand and stays inside the workspace", async () => {
+    const post = (body: object) => fetch(`${base}/api/suggest`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    expect(await (await post({ line: "touch a.txt" })).json()).toEqual({
+      suggestions: [{ command: "create.file name=a.txt", reason: "shorthand", times: 0 }],
+    });
+    expect((await post({ line: "", cwd: dirname(homedir()) })).status).toBe(403);
+  });
+
+  it("POST /api/suggest/ai is unavailable without a provider", async () => {
+    const res = await fetch(`${base}/api/suggest/ai`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: "{}",
+    });
+    expect(res.status).toBe(501);
   });
 
   it("POST /api/complete → edit.file suggestions", async () => {

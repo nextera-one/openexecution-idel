@@ -5,10 +5,10 @@ import { dirname, join } from "node:path";
 import { createAgent, type AgentLike } from "@openexecution/agent";
 import { TerminalService } from "@openexecution/server";
 import { splitBatch } from "@openexecution/parser";
-import type { Runtime } from "@openexecution/runtime";
-import type { RuntimeContext, RuntimeOutcome } from "@openexecution/runtime";
+import { complete, completionFragment, suggest } from "@openexecution/runtime";
+import type { PastCommand, Runtime, RuntimeContext, RuntimeOutcome } from "@openexecution/runtime";
 
-import { complete, completionFragment } from "./complete.js";
+import { attachGhostText, type GhostText } from "./ghost.js";
 import { render, translateLine } from "./render.js";
 import { color } from "./render.js";
 import { renderEvent, noClaudeMessage } from "./ask.js";
@@ -22,23 +22,33 @@ import {
 
 /**
  * Interactive IDEL terminal (spec §24, `idel terminal`). A thin readline REPL
- * with registry-driven TAB completion. Each line goes through the full runtime
- * pipeline, so the same safety/policy/logging applies as in one-shot mode.
+ * with registry-driven TAB completion and suggestions from past commands. Each
+ * line goes through the full runtime pipeline, so the same safety/policy/logging
+ * applies as in one-shot mode.
  */
 export async function startTerminal(
   runtime: Runtime,
   baseCtx: RuntimeContext,
   opts: { autoApprove?: boolean } = {},
 ): Promise<number> {
+  let past = await runtime.history();
   const rl = createInterface({
     input: process.stdin,
     output: process.stdout,
     prompt: color.blue("idel> "),
-    completer: (line: string): [string[], string] => {
-      const suggestions = complete(line, runtime.reg, process.cwd());
-      return [suggestions, completionFragment(line)];
-    },
+    // ↑ reaches back into earlier sessions.
+    history: recentLines(past),
+    historySize: HISTORY_LINES,
+    removeHistoryDuplicates: true,
+    completer: (line: string): [string[], string] => completeLine(line, runtime, past),
   });
+  const ghost: GhostText | undefined = process.stdin.isTTY && process.stdout.isTTY
+    ? attachGhostText(rl, {
+        input: process.stdin,
+        output: process.stdout,
+        suggest: (line) => ghostSuggestion(line, runtime, past),
+      })
+    : undefined;
 
   runtime.setApprovalHandler(async ({ command, risk, reason, approvers }) => {
     // `--yes` is convenience for ordinary approval-required work, never a
@@ -60,18 +70,18 @@ export async function startTerminal(
   // the user's subscription (claude CLI) or ANTHROPIC_API_KEY — createAgent picks.
   let agent: AgentLike | undefined;
   let agentChecked = false;
+  const newService = (): TerminalService => new TerminalService({
+    runtime,
+    cwd: process.cwd(),
+    environment: baseCtx.environment,
+    noNative: baseCtx.noNative,
+  });
   const getAgent = async (): Promise<AgentLike | undefined> => {
     if (agent) return agent;
     if (agentChecked) return undefined; // already determined unavailable
     agentChecked = true;
-    const service = new TerminalService({
-      runtime,
-      cwd: process.cwd(),
-      environment: baseCtx.environment,
-      noNative: baseCtx.noNative,
-    });
     const selection = await createAgent({
-      service,
+      service: newService(),
       approve: async ({ command }) => promptYesNo(rl, `Run for real: ${command}?`),
     });
     if (!selection) {
@@ -91,9 +101,10 @@ export async function startTerminal(
 
   process.stdout.write(
     color.bold("IDEL Terminal") +
-      color.gray("  —  type a command, `ask.ai prompt=\"...\"`, `help`, or `exit`. TAB completes.\n"),
+      color.gray("  —  type a command, `ask.ai prompt=\"...\"`, `help`, or `exit`. TAB completes, → accepts a grey suggestion.\n"),
   );
   rl.prompt();
+  ghost?.refresh();
 
   return await new Promise<number>((resolveP) => {
     // Lines are handled one at a time. A command (or a `?` ask, or a sensitive
@@ -104,11 +115,13 @@ export async function startTerminal(
     const queue: string[] = [];
     let draining = false;
     let stop = false; // set by `exit`/`quit` — abandon the queue and finish.
+    let prefill = ""; // typed for the person at the next prompt, never run.
     let inputEnded = false; // stdin EOF — finish AFTER the queue drains.
 
     const drain = async (): Promise<void> => {
       if (draining) return;
       draining = true;
+      ghost?.pause();
       // Drain everything queued. On EOF we keep going until the queue empties
       // (so all piped lines run); only an explicit `exit` (`stop`) abandons it.
       while (queue.length && !stop) {
@@ -120,7 +133,11 @@ export async function startTerminal(
         finish();
         return;
       }
+      past = await runtime.history();
       rl.prompt();
+      if (prefill !== "") rl.write(prefill);
+      prefill = "";
+      ghost?.refresh();
     };
 
     let finished = false;
@@ -143,7 +160,8 @@ export async function startTerminal(
           color.gray(
             "Enter IDEL commands like `create.file name=x.txt`, `cmd.one && cmd.two`, or `! rm -rf dist`.\n" +
               "Run local workflows with `run.workflow.idel` or `run.workflow` (for workflow.idel).\n" +
-              "Ask AI in natural language with `ask.ai prompt=\"delete the dist folder\"` or a leading `?`.\n" +
+              "Type less: `touch a.txt` or `cr.fi a.txt` then TAB gives `create.file name=a.txt`; TAB on an empty line lists likely next commands.\n" +
+              "Ask AI in natural language with `ask.ai prompt=\"delete the dist folder\"` or a leading `?`. `?` alone asks AI for the next command.\n" +
               `Learn an installed CLI with \`${LEARN_USAGE}\` or \`learn.cli cli=git\`.\n` +
               "Meta: list.registry, explain.registry command=remove.folder, check.policy, list.history, list.logs.\n" +
               "Web scrollback: clear.all, clear.last limit=10, clear.first limit=10, clear.range from=2 to=5.\n",
@@ -231,6 +249,21 @@ export async function startTerminal(
         return;
       }
 
+      // `?` alone: AI proposes the next command and leaves it for the person to run.
+      if (line === "?") {
+        const a = await getAgent();
+        if (!a) return;
+        try {
+          const [first, ...others] = await newService().suggestWithAi((context) => a.suggest(context));
+          if (first === undefined) process.stdout.write(color.gray("No suggestion for what comes next.\n"));
+          else prefill = first;
+          for (const other of others) process.stdout.write(color.gray(`  or: ${other}\n`));
+        } catch (err) {
+          process.stdout.write(color.red(`AI suggestion failed: ${(err as Error).message}\n`));
+        }
+        return;
+      }
+
       // `? <intent>` routes to the embedded AI console.
       if (line.startsWith("?")) {
         const intent = line.slice(1).trim();
@@ -241,8 +274,6 @@ export async function startTerminal(
           } catch (err) {
             process.stdout.write(color.red(`Agent error: ${(err as Error).message}\n`));
           }
-        } else if (!intent) {
-          process.stdout.write(color.gray("Usage: ? <what you want to do>\n"));
         }
         return;
       }
@@ -285,6 +316,28 @@ export async function startTerminal(
       if (!draining) finish();
     });
   });
+}
+
+const HISTORY_LINES = 500;
+
+/** Past commands for ↑, newest first, as readline wants them. */
+function recentLines(past: readonly PastCommand[]): string[] {
+  return [...new Set(past.map(({ command }) => command).reverse())].slice(0, HISTORY_LINES);
+}
+
+/** An empty prompt stays empty unless the same step followed at least twice. */
+function ghostSuggestion(line: string, runtime: Runtime, past: readonly PastCommand[]): string | undefined {
+  const [best] = suggest(past, runtime.reg, { line, cwd: process.cwd(), limit: 1 });
+  if (best === undefined || (line.trim() === "" && (best.reason !== "next" || best.times < 2))) return undefined;
+  return best.command;
+}
+
+function completeLine(line: string, runtime: Runtime, past: readonly PastCommand[]): [string[], string] {
+  const suggestions = suggest(past, runtime.reg, { line, cwd: process.cwd() });
+  if (line.trim() === "" && suggestions.length > 0) return [suggestions.map(({ command }) => command), line];
+  const [best] = suggestions;
+  if (best?.reason === "shorthand") return [[best.command.includes("=") ? best.command : `${best.command} `], line];
+  return [complete(line, runtime.reg, process.cwd()), completionFragment(line)];
 }
 
 function userCustomRegistryDir(): string {

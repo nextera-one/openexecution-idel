@@ -544,7 +544,7 @@ function clampHistoryLimit(raw: unknown): number {
   return Math.min(Math.trunc(n), 1000);
 }
 
-function formatHistoryCommand(record: {
+export function formatHistoryCommand(record: {
   command: string;
   source: string;
   ast?: { command?: string; params?: Record<string, unknown> };

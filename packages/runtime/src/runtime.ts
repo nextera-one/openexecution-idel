@@ -41,6 +41,7 @@ import type {
 import { isNativeAst, ParseError, RegistryError } from "@openexecution/types";
 
 import { runMeta, isMetaCommand } from "./meta.js";
+import { CommandHistory, suggest, type PastCommand, type SuggestOptions, type Suggestion } from "./suggest.js";
 import { preflightArchiveExtraction } from "./archive-safety.js";
 
 const LEGACY_COMMAND_ALIASES = new Map<string, string>([
@@ -102,6 +103,7 @@ export class Runtime {
   private readonly registry: Registry;
   private readonly policy: PolicyConfig;
   private readonly openLogWriter: OpenLogWriter | undefined;
+  private readonly commandHistory: CommandHistory;
   private readonly auditFailureMode: "fail-closed" | "warn-and-continue";
   private readonly adapters: Adapter[];
   private onApproval: ApprovalHandler | undefined;
@@ -111,6 +113,7 @@ export class Runtime {
     this.registry = opts.registry;
     this.policy = opts.policy ?? defaultPolicy();
     this.openLogWriter = opts.logWriter;
+    this.commandHistory = new CommandHistory(opts.logWriter, opts.registry);
     this.auditFailureMode = opts.auditFailureMode ?? "fail-closed";
     this.onApproval = opts.onApproval;
     // Default adapter chain: Node fs first (safest), then platform shell.
@@ -155,6 +158,16 @@ export class Runtime {
    */
   get logWriter(): OpenLogWriter | undefined {
     return this.openLogWriter;
+  }
+
+  /** Commands the person ran before, oldest first, taken from the audit log. */
+  async history(): Promise<readonly PastCommand[]> {
+    return this.commandHistory.load();
+  }
+
+  /** What the person may want to type or run next. Offline; runs nothing. */
+  async suggest(options: SuggestOptions = {}): Promise<Suggestion[]> {
+    return suggest(await this.history(), this.registry, options);
   }
 
   /**

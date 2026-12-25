@@ -1,4 +1,4 @@
-import type { TerminalService } from "@openexecution/server";
+import type { AiSuggestContext, TerminalService } from "@openexecution/server";
 import type { RuntimeOutcome } from "@openexecution/types";
 
 import type { AgentApproval, AgentEvent } from "./agent.js";
@@ -7,7 +7,7 @@ import {
   MODEL_NATIVE_REJECTION,
 } from "./command-boundary.js";
 import { ClaudeCliProvider, type PlanProvider, type ProviderTurn } from "./provider.js";
-import { cliSystemPrompt } from "./tools.js";
+import { cliSystemPrompt, suggestSystemPrompt } from "./tools.js";
 
 /**
  * The subscription-backed IDEL agent: same event stream and same enforcement as
@@ -35,14 +35,14 @@ export interface CliAgentOptions {
   /** Injectable structured-plan provider. Defaults to a real ClaudeCliProvider. */
   provider?: PlanProvider;
   /** Create isolated conversation state for each ask; preferred by hosts. */
-  providerFactory?: () => PlanProvider;
+  providerFactory?: (system?: string) => PlanProvider;
 }
 
 export class IdelCliAgent {
   private readonly service: TerminalService;
   private readonly approve: AgentApproval | undefined;
   private readonly maxSteps: number;
-  private readonly providerFactory: () => PlanProvider;
+  private readonly providerFactory: (system?: string) => PlanProvider;
 
   constructor(opts: CliAgentOptions) {
     this.service = opts.service;
@@ -50,11 +50,18 @@ export class IdelCliAgent {
     this.maxSteps = opts.maxSteps ?? 12;
     this.providerFactory = opts.providerFactory ?? (opts.provider
       ? () => opts.provider!
-      : () => new ClaudeCliProvider({
+      : (system = cliSystemPrompt(opts.service)) => new ClaudeCliProvider({
         bin: opts.bin,
         model: opts.model,
-        system: cliSystemPrompt(opts.service),
+        system,
       }));
+  }
+
+  /** Propose up to three next commands. One request, nothing runs. */
+  async suggest(context: AiSuggestContext): Promise<string[]> {
+    const provider = this.providerFactory(suggestSystemPrompt(this.service));
+    const turn = await provider.next({ userIntent: JSON.stringify(context), priorOutcomes: [] });
+    return turn.commands.map(({ command }) => command);
   }
 
   /** Same signature/semantics as {@link IdelAgent.ask}. */

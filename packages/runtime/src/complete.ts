@@ -1,22 +1,26 @@
-import { readdirSync, statSync } from "node:fs";
-import { resolve, sep } from "node:path";
+import { readdirSync, realpathSync, statSync } from "node:fs";
+import { isAbsolute, relative, resolve, sep } from "node:path";
 
 import type { Registry } from "@openexecution/registry";
 
+import { commandCandidates } from "./shorthand.js";
+
 /**
- * Registry-driven autocomplete (spec §24, Module 3). Three completion contexts:
+ * Registry-driven autocomplete (spec §24, Module 3), shared by the CLI, the web
+ * terminal, and the AI console:
  *  - command completion:   `create.` → create.file, create.folder
+ *  - shorthand completion: `ls` or `lf` → list.folder
  *  - parameter completion: `remove.folder ` → name=, recursive=, force=, dryRun=
  *  - value completion:     `remove.folder name=` → local paths (dist, build, …)
  *
- * All metadata comes from the registry, so the autocomplete surface stays in
- * sync with the command set automatically — no separate completion table.
+ * Everything comes from the registry, so the command set drives completion.
+ * With `workspaceRoot`, path completion never lists anything outside it.
  */
-export function complete(input: string, registry: Registry, cwd: string): string[] {
+export function complete(input: string, registry: Registry, cwd: string, workspaceRoot?: string): string[] {
   const segment = currentBatchSegment(input);
   const trimmed = segment.replace(/^\s+/, "");
-  if (trimmed.startsWith("!")) return completeNative(segment, cwd);
-  if (!trimmed) return completeCommand("", registry);
+  if (trimmed.startsWith("!")) return completeNative(segment, cwd, workspaceRoot);
+  if (!trimmed) return commandCandidates("", registry);
 
   const tokens = looseTokens(trimmed);
   const head = tokens[0] ?? "";
@@ -24,7 +28,7 @@ export function complete(input: string, registry: Registry, cwd: string): string
 
   // Still typing the command name (no space yet).
   if (tokens.length <= 1 && !atTokenBoundary) {
-    return completeCommand(head, registry);
+    return commandCandidates(head, registry);
   }
 
   const resolved = registry.resolve(head);
@@ -53,7 +57,7 @@ export function complete(input: string, registry: Registry, cwd: string): string
         .map((v) => `${key}=${v}`);
     }
     if (schema?.type === "path") {
-      return completePath(partial, cwd).map((p) => `${key}=${p}`);
+      return completePath(partial, cwd, workspaceRoot).map((p) => `${key}=${p}`);
     }
     return [];
   }
@@ -71,7 +75,8 @@ export function complete(input: string, registry: Registry, cwd: string): string
     .map((p) => `${p}=`);
 }
 
-function currentBatchSegment(input: string): string {
+/** The `&&` step being typed: the text after the last top-level separator. */
+export function currentBatchSegment(input: string): string {
   const trimmed = input.trimStart();
   if (trimmed.startsWith("!")) return input;
   let start = 0;
@@ -116,19 +121,23 @@ export function completionFragment(input: string): string {
   return endsWithTokenSeparator(input) ? "" : currentToken(input);
 }
 
-function completeCommand(partial: string, registry: Registry): string[] {
-  return registry
-    .list()
-    .map((d) => d.id)
-    .filter((id) => id.startsWith(partial))
-    .sort();
+function outside(workspaceRoot: string | undefined, path: string): boolean {
+  return workspaceRoot !== undefined && !isWithinWorkspace(workspaceRoot, path);
+}
+
+/** True only when candidate is the root itself or a descendant of it. */
+export function isWithinWorkspace(root: string, candidate: string): boolean {
+  const rel = relative(root, candidate);
+  return rel === "" || (!rel.startsWith(`..${sep}`) && rel !== ".." && !isAbsolute(rel));
 }
 
 /** Local path suggestions for `path` params (spec §24 "local path suggestions"). */
-function completePath(partial: string, cwd: string): string[] {
+function completePath(partial: string, cwd: string, workspaceRoot: string | undefined): string[] {
   try {
     const parsed = unwrapQuote(partial);
     const pathPartial = parsed.value;
+    if (pathPartial.includes("\0")) return [];
+    if (workspaceRoot !== undefined && isAbsolute(normalizeForPlatform(pathPartial))) return [];
     const trailingSep = endsWithPathSep(pathPartial);
     const dirText =
       pathPartial === ""
@@ -137,7 +146,11 @@ function completePath(partial: string, cwd: string): string[] {
           ? pathPartial
           : parentPathText(pathPartial) || ".";
     const prefix = pathPartial === "" || trailingSep ? "" : lastPathSegment(pathPartial);
-    const entries = readdirSync(resolve(cwd, normalizeForPlatform(dirText)));
+    const lexicalDir = resolve(cwd, normalizeForPlatform(dirText));
+    if (outside(workspaceRoot, lexicalDir)) return [];
+    const canonicalDir = realpathSync.native(lexicalDir);
+    if (outside(workspaceRoot, canonicalDir)) return [];
+    const entries = readdirSync(canonicalDir);
     const prefixCmp = process.platform === "win32" ? prefix.toLowerCase() : prefix;
     return entries
       .filter((e) => {
@@ -149,22 +162,25 @@ function completePath(partial: string, cwd: string): string[] {
         const base = pathPartial === "" || trailingSep
           ? `${pathPartial}${e}`
           : `${parentPathText(pathPartial)}${e}`;
-        const full = resolve(cwd, normalizeForPlatform(base));
+        const full = resolve(canonicalDir, e);
         let isDir = false;
         try {
-          isDir = statSync(full).isDirectory();
+          const canonical = realpathSync.native(full);
+          if (outside(workspaceRoot, canonical)) return undefined;
+          isDir = statSync(canonical).isDirectory();
         } catch {
-          isDir = false;
+          return undefined;
         }
         const candidate = isDir ? `${base}${preferredSep(pathPartial)}` : base;
         return rewrapPath(candidate, parsed.quote, isDir);
-      });
+      })
+      .filter((candidate): candidate is string => candidate !== undefined);
   } catch {
     return [];
   }
 }
 
-function completeNative(input: string, cwd: string): string[] {
+function completeNative(input: string, cwd: string, workspaceRoot: string | undefined): string[] {
   const body = input.replace(/^\s*!\s?/, "");
   const token = endsWithTokenSeparator(body) ? "" : currentToken(body);
   const value = unwrapQuote(token).value;
@@ -176,10 +192,11 @@ function completeNative(input: string, cwd: string): string[] {
     /^[A-Za-z]:/.test(value) ||
     value.includes("/") ||
     value.includes("\\");
-  return pathish ? completePath(token, cwd) : [];
+  return pathish ? completePath(token, cwd, workspaceRoot) : [];
 }
 
-function looseTokens(input: string): string[] {
+/** Whitespace-separated tokens with quotes left in place; tolerates unfinished input. */
+export function looseTokens(input: string): string[] {
   const tokens: string[] = [];
   let i = 0;
   while (i < input.length) {
@@ -245,7 +262,7 @@ function currentToken(input: string): string {
   return input.slice(start);
 }
 
-function endsWithTokenSeparator(input: string): boolean {
+export function endsWithTokenSeparator(input: string): boolean {
   if (!/\s$/.test(input)) return false;
   let quote: string | undefined;
   let escaped = false;

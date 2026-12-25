@@ -17,7 +17,9 @@ import type {
 import type { ParamValue, RuntimeOutcome } from "@openexecution/types";
 import type {
   RunRequest,
+  AiSuggester,
   CompleteRequest,
+  SuggestRequest,
   PreviewRequest,
   ServiceOptions,
 } from "./service.js";
@@ -31,6 +33,8 @@ import type {
  *   GET  /api/registry               → RegistryEntry[]
  *   GET  /api/registry/:id           → { resolved, shadowed }
  *   POST /api/complete   {input,cwd} → string[]
+ *   POST /api/suggest    {line,cwd} → {suggestions} from local history
+ *   POST /api/suggest/ai {line,cwd,provider?} → {commands} from the AI provider
  *   POST /api/preview    {command,cwd} → RuntimePreview (no execute/log)
  *   POST /api/run        RunRequest  → RuntimeOutcome
  *   POST /api/learn      {cli,write} → host-specific learned-command preview
@@ -136,6 +140,8 @@ export interface ServerOptions extends ServiceOptions {
  */
 export interface AgentRunner {
   ask(intent: string, approve?: AgentApprovalGate): AsyncIterable<unknown>;
+  /** Propose the next command. Absent on hosts that only answer questions. */
+  suggest?: AiSuggester;
 }
 
 export interface AgentProviderConfiguration {
@@ -412,6 +418,26 @@ async function handle(
   if (path === "/api/complete" && method === "POST") {
     const body = await readJsonBody<CompleteRequest>(req);
     return sendJson(res, 200, service.complete(body), cors);
+  }
+
+  if (path === "/api/suggest" && method === "POST") {
+    const body = await readJsonBody<SuggestRequest>(req);
+    return sendJson(res, 200, { suggestions: await service.suggest(body) }, cors);
+  }
+
+  // Separate from /api/suggest because it sends history to a provider and costs
+  // money: a client calls it only when the person asks.
+  if (path === "/api/suggest/ai" && method === "POST") {
+    const body = await readJsonBody<SuggestRequest & { provider?: string }>(req);
+    const requestedProvider = typeof body.provider === "string" ? body.provider.trim() : "";
+    const selected = requestedProvider ? agents.get(requestedProvider) : agent;
+    if (!selected?.suggest) return sendJson(res, 501, { error: AGENT_UNAVAILABLE }, cors);
+    try {
+      return sendJson(res, 200, { commands: await service.suggestWithAi(selected.suggest.bind(selected), body) }, cors);
+    } catch (err) {
+      if (err instanceof ServiceError) throw err;
+      return sendJson(res, 502, { error: (err as Error).message }, cors);
+    }
   }
 
   if (path === "/api/preview" && method === "POST") {

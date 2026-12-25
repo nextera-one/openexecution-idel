@@ -15,10 +15,10 @@ import {
   PROVIDER_LABELS,
   type ProviderKind,
 } from "@openexecution/agent";
+import { complete } from "@openexecution/runtime";
 import type { PolicyConfig, RuntimeContext, RuntimeOutcome } from "@openexecution/runtime";
 
 import { parseArgv, type CliFlags } from "./argv.js";
-import { complete } from "./complete.js";
 import { color, render, renderJson } from "./render.js";
 import { startTerminal } from "./terminal.js";
 import { connectTerminal } from "./connect.js";

@@ -30,6 +30,7 @@ Desktop preview installers are published in [GitHub Releases](https://github.com
 - [Risk levels & policy actions](#risk-levels--policy-actions)
 - [Native passthrough](#native-passthrough)
 - [Web terminal & teaching IDEL a CLI](#quick-start)
+- [Typing less](#typing-less)
 - [Using Ask AI](#using-ask-ai)
 - [OpenLogs](#openlogs)
 - [CLI flags](#cli-flags)
@@ -322,6 +323,29 @@ a key from an untrusted `.sig.json`; v2 manifests intentionally contain no key,
 and v1 self-anchored manifests must be re-promoted.
 
 ---
+
+## Typing less
+
+`idel terminal` helps you write commands in three ways. None of them runs
+anything: you see the full command first, and it goes through the same policy.
+
+- **Shorthand.** `touch a.txt`, `mv a b`, `ls src`, or initials such as
+  `cr.fi a.txt`, then <kbd>Tab</kbd>, become the full command:
+  `create.file name=a.txt`. Bare values fill the required parameters in order.
+- **Suggestions from your history.** A grey suggestion appears as you type;
+  <kbd>→</kbd> accepts it. On an empty line it shows what you usually run next,
+  and carries names over: after `create.folder name=docs` it offers
+  `create.file name=docs/index.md` if that is your habit. <kbd>Tab</kbd> on an
+  empty line lists the likely commands, and <kbd>↑</kbd> reaches earlier sessions.
+- **AI, only when you ask.** `?` alone asks your configured provider for the next
+  command and types the answer for you to run or edit. It sends your last 20
+  commands with secrets removed, whether each worked, and your operating system,
+  but no output or file contents. Each request may cost money on an API key.
+
+Suggestions come from the audit log on your machine, so there is no second
+history file. Commands that were run by AI, failed, or contained a secret are
+left out. Deleting and other high-risk commands are never predicted: they are
+only completed after you type their name, and AI proposals for them are dropped.
 
 ## Using Ask AI
 

@@ -1,5 +1,7 @@
 import { realpathSync, statSync } from "node:fs";
-import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
+import { dirname, isAbsolute, resolve } from "node:path";
+
+import { isWithinWorkspace } from "@openexecution/runtime";
 
 /** Canonicalize the workspace root once so symlink aliases cannot weaken checks. */
 export function canonicalWorkspaceRoot(root: string): string {
@@ -8,12 +10,6 @@ export function canonicalWorkspaceRoot(root: string): string {
     throw new Error(`workspace root is not a directory: ${root}`);
   }
   return canonical;
-}
-
-/** True only when candidate is the root itself or a descendant of it. */
-export function isWithinWorkspace(root: string, candidate: string): boolean {
-  const rel = relative(root, candidate);
-  return rel === "" || (!rel.startsWith(`..${sep}`) && rel !== ".." && !isAbsolute(rel));
 }
 
 /**
