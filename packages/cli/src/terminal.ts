@@ -325,11 +325,9 @@ function recentLines(past: readonly PastCommand[]): string[] {
   return [...new Set(past.map(({ command }) => command).reverse())].slice(0, HISTORY_LINES);
 }
 
-/** An empty prompt stays empty unless the same step followed at least twice. */
 function ghostSuggestion(line: string, runtime: Runtime, past: readonly PastCommand[]): string | undefined {
   const [best] = suggest(past, runtime.reg, { line, cwd: process.cwd(), limit: 1 });
-  if (best === undefined || (line.trim() === "" && (best.reason !== "next" || best.times < 2))) return undefined;
-  return best.command;
+  return best?.confident ? best.command : undefined;
 }
 
 function completeLine(line: string, runtime: Runtime, past: readonly PastCommand[]): [string[], string] {

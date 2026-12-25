@@ -39,6 +39,8 @@ export interface Suggestion {
   reason: "next" | "history" | "shorthand";
   /** How often this was seen, as evidence for the suggestion. */
   times: number;
+  /** Good enough to show unasked. On an empty line that takes a habit, not one occurrence. */
+  confident: boolean;
 }
 
 export interface SuggestOptions {
@@ -108,7 +110,7 @@ export function suggest(
   // In `a && b` the step before the one being typed is what came last.
   const context = precedingSteps(before, cwd, registry) ?? past;
 
-  const found = new Map<string, Suggestion & { score: number }>();
+  const found = new Map<string, Omit<Suggestion, "confident"> & { score: number }>();
   const add = (command: string, reason: Suggestion["reason"], score: number): void => {
     const known = found.get(command);
     if (known === undefined) found.set(command, { command, reason, score, times: 1 });
@@ -159,11 +161,16 @@ export function suggest(
       return facts.get(command)?.predictable !== false && (reason === "next" || times > 1);
     })
     .sort((left, right) => right.score - left.score || (left.command < right.command ? -1 : 1))
-    .map(({ command, reason, times }): Suggestion => ({ command: before + command, reason, times }));
+    .map(({ command, reason, times }): Suggestion => ({
+      command: before + command,
+      reason,
+      times,
+      confident: typed !== "" || (reason === "next" && times > 1),
+    }));
 
   const expanded = typed === "" ? undefined : expandShorthand(line, registry, mostUsed(usable));
   return [
-    ...(expanded === undefined ? [] : [{ command: expanded, reason: "shorthand" as const, times: 0 }]),
+    ...(expanded === undefined ? [] : [{ command: expanded, reason: "shorthand" as const, times: 0, confident: true }]),
     ...offered.filter(({ command }) => command !== expanded),
   ].slice(0, limit);
 }

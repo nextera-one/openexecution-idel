@@ -32,6 +32,7 @@ import { initAdvancedSearch } from "./terminal/search.js";
 import { SETUP_DISMISSED_KEY, initSetupChecklist, openSetupChecklist } from "./terminal/setup.js";
 import { shared } from "./terminal/state.js";
 import { storageGet } from "./terminal/storage.js";
+import { initSuggestions } from "./terminal/suggestions.js";
 import { initWorkspace } from "./terminal/tabs.js";
 import { initWorkflowDialog } from "./terminal/workflows.js";
 
@@ -57,6 +58,7 @@ async function boot() {
 }
 
 initInput();
+initSuggestions();
 initAuditLog();
 initPreferences();
 initConnectDialog();

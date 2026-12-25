@@ -59,8 +59,9 @@ describe("web terminal", { concurrency: 4 }, () => {
     await input.pressSequentially("create.fi");
     await visible(page.locator("#completions li", { hasText: "create.file" }).first());
     await input.press("Tab");
-    assert.equal(await input.inputValue(), "create.file");
-    await input.pressSequentially(" na");
+    assert.equal(await input.inputValue(), "create.file ");
+    await visible(page.locator("#completions li", { hasText: "name=" }));
+    await input.pressSequentially("na");
     await visible(page.locator("#completions li", { hasText: "name=" }));
     await input.press("Tab");
     assert.equal(await input.inputValue(), "create.file name=");
@@ -81,6 +82,37 @@ describe("web terminal", { concurrency: 4 }, () => {
     await input.press("ArrowDown");
     await input.press("ArrowDown");
     assert.equal(await input.inputValue(), "");
+  });
+
+  check("suggests the next command from history", {}, async ({ page, run, input, results }) => {
+    const ghost = page.locator("#ghost-rest");
+    const shows = (text) => page.waitForFunction((want) => document.getElementById("ghost-rest").textContent === want, text);
+    let count = 0;
+    for (const name of ["a", "b"]) {
+      for (const command of [`create.folder name=${name}`, `create.file name=${name}/index.md`]) {
+        await run(command);
+        await results.nth(count++).waitFor();
+      }
+    }
+    await run("create.folder name=c");
+    await shows("create.file name=c/index.md");
+    await input.press("ArrowRight");
+    assert.equal(await input.inputValue(), "create.file name=c/index.md");
+    assert.equal(await ghost.textContent(), "");
+
+    await input.fill("create.folder name=a");
+    await input.fill("read");
+    await shows("");
+    await input.fill("touch notes.md");
+    await shows("  ⇥ create.file name=notes.md");
+    await input.press("Tab");
+    assert.equal(await input.inputValue(), "create.file name=notes.md");
+
+    await input.fill("");
+    await input.press("Tab");
+    await page.locator("#completions li", { hasText: "create.file name=c/index.md" }).click();
+    assert.equal(await input.inputValue(), "create.file name=c/index.md");
+    assert.equal(await results.count(), 5);
   });
 
   check("runs batches, and stops at the first failure", {}, async ({ page, run, results, input }) => {
@@ -194,11 +226,14 @@ describe("web terminal", { concurrency: 4 }, () => {
     assert.equal(await readFile(join(cwd, "note.txt"), "utf8"), "after\n");
   });
 
-  check("fits a phone", { context: { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true } }, async ({ page, run, results }) => {
+  check("fits a phone", { context: { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true } }, async ({ page, run, results, input }) => {
     await run("show.path");
     await results.waitFor();
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
     assert.ok(overflow <= 0, `page is ${overflow}px too wide`);
+    await input.fill("mkdir docs");
+    await page.locator("#ghost-rest", { hasText: "create.folder" }).tap();
+    assert.equal(await input.inputValue(), "create.folder name=docs");
   });
 });
 
@@ -235,6 +270,27 @@ describe("Ask AI", { concurrency: 4 }, () => {
       assert.equal(await page.locator(".markdown-line").count(), 0);
       await card.getByRole("button", { name: button, exact: true }).click();
       await visible(page.locator(".markdown-line", { hasText: `approved=${expected}` }));
+    });
+  }
+
+  for (const ask of ["button", "question mark"]) {
+    check(`types the next command from AI without running it: ${ask}`, {
+      agent: {
+        ...asking(async function* () {}),
+        suggest: async ({ recent }) => [`read.file name=${recent.at(-1).command.split("name=")[1]}`, "remove.file name=x.txt", "list.folder"],
+      },
+    }, async ({ page, run, input, results }) => {
+      await run("create.file name=x.txt");
+      await results.waitFor();
+      if (ask === "button") await page.click("#ask-next");
+      else await run("?");
+      await page.waitForFunction(() => document.getElementById("input").value === "read.file name=x.txt");
+      assert.deepEqual(await page.locator("#completions li").allTextContents(), ["read.file name=x.txt", "list.folder"]);
+      await input.press("ArrowDown");
+      await input.press("ArrowDown");
+      await input.press("Tab");
+      assert.equal(await input.inputValue(), "list.folder");
+      assert.equal(await results.count(), 1);
     });
   }
 

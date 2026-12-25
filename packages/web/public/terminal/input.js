@@ -29,6 +29,7 @@ import { line } from "./output.js";
 import { scheduleRiskPreview } from "./risk-preview.js";
 import { runIdel, runMultilineBatch } from "./run.js";
 import { shared } from "./state.js";
+import { acceptGhost, expandShorthand, scheduleSuggestions, showNextCommands, suggestWithAi } from "./suggestions.js";
 import { activeInputHistoryTab, activeTab, activeTerminalTab, createTerminalTab, switchTab } from "./tabs.js";
 import { handleWorkflowCommand, isWorkflowCommand } from "./workflows.js";
 
@@ -169,10 +170,12 @@ export function resizeCommandInput() {
   if (!input || input.tagName !== "TEXTAREA") return;
   input.style.height = "auto";
   const max = shared.multilineBatch && activeTab()?.type !== "native" ? 144 : 32;
-  const nextHeight = Math.min(input.scrollHeight, max);
+  // An empty box is one row, even where its placeholder would wrap.
+  const nextHeight = input.value === "" ? 0 : Math.min(input.scrollHeight, max);
   input.style.height = `${Math.max(nextHeight, 22)}px`;
   input.style.overflowY = input.scrollHeight > max ? "auto" : "hidden";
   scheduleRiskPreview();
+  scheduleSuggestions();
 }
 
 export function currentInputSegment() {
@@ -242,6 +245,12 @@ async function submitCommandInputAsync() {
   const value = input.value.trim();
   if (input.disabled) return;
   if (!value) return;
+  if (value === "?") {
+    input.value = "";
+    setMode("idel");
+    void suggestWithAi();
+    return;
+  }
   const terminal = activeInputHistoryTab();
   terminal.history.push(value);
   terminal.histIdx = -1;
@@ -263,6 +272,7 @@ async function submitCommandInputAsync() {
     shared.commandBusy = false;
     syncCommandArea();
     focusActiveInput();
+    scheduleSuggestions();
   }
 }
 
@@ -354,9 +364,15 @@ export function initInput() {
       updateCompletionSelection();
       return;
     }
-    if (e.key === "Tab") {
+    if ((e.key === "ArrowRight" || e.key === "End" || (e.ctrlKey && e.key === "e")) && !e.shiftKey && acceptGhost()) {
       e.preventDefault();
-      if (shared.completions.length) applyCompletion(shared.completions[shared.compSel >= 0 ? shared.compSel : 0]);
+      return;
+    }
+    if (e.key === "Tab" && !e.shiftKey) {
+      e.preventDefault();
+      if (shared.compSel < 0 && expandShorthand()) return;
+      if (input.value === "" && !shared.completions.length) void showNextCommands();
+      else if (shared.completions.length) applyCompletion(shared.completions[shared.compSel >= 0 ? shared.compSel : 0]);
       return;
     }
     if (e.key === "Escape") return hideCompletions();

@@ -9,6 +9,8 @@ import { activeTab } from "./tabs.js";
 
 let completeTimer;
 let completeSeq = 0;
+/** The list holds whole lines to type instead of endings for the current word. */
+let wholeLines = false;
 const COMPLETION_LIMIT = 30;
 
 export async function updateCompletions() {
@@ -32,8 +34,16 @@ export async function updateCompletions() {
     // The line was submitted or changed while the server was answering.
     if (seq !== completeSeq) return;
     shared.completions = found;
+    wholeLines = false;
     renderCompletions();
   }, 90);
+}
+
+export function showLineChoices(lines) {
+  hideCompletions();
+  shared.completions = lines;
+  wholeLines = true;
+  renderCompletions();
 }
 
 function renderCompletions() {
@@ -96,6 +106,14 @@ export function hideCompletions() {
 }
 
 export function applyCompletion(c) {
+  if (wholeLines) {
+    input.value = c;
+    input.setSelectionRange(c.length, c.length);
+    hideCompletions();
+    resizeCommandInput();
+    input.focus();
+    return;
+  }
   // The server returns whole-token suggestions; replace the last token.
   const context = currentCompletionContext();
   if (!context) return hideCompletions();

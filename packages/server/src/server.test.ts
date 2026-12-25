@@ -727,7 +727,7 @@ describe("startServer (HTTP)", () => {
       body: JSON.stringify(body),
     });
     expect(await (await post({ line: "touch a.txt" })).json()).toEqual({
-      suggestions: [{ command: "create.file name=a.txt", reason: "shorthand", times: 0 }],
+      suggestions: [{ command: "create.file name=a.txt", reason: "shorthand", times: 0, confident: true }],
     });
     expect((await post({ line: "", cwd: dirname(homedir()) })).status).toBe(403);
   });

@@ -1943,6 +1943,36 @@ h1 {
   overflow-y: hidden;
   padding: 0;
 }
+.input-field {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-width: 0;
+}
+.input-ghost {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  color: var(--fg-dim);
+  font-family: var(--mono);
+  font-size: var(--term-input-size);
+  line-height: 1.45;
+  opacity: 0.75;
+  pointer-events: none;
+  text-overflow: ellipsis;
+  white-space: pre;
+}
+#ghost-typed {
+  visibility: hidden;
+}
+@media (pointer: coarse) {
+  #ghost-rest {
+    pointer-events: auto;
+  }
+}
+#input.has-ghost::placeholder {
+  color: transparent;
+}
 #input:disabled {
   cursor: wait;
   opacity: 0.68;

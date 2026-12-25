@@ -564,15 +564,20 @@
 
       <form class="term-input" id="form" autocomplete="off">
         <span class="term-prompt" id="prompt">idel&gt;</span>
-        <textarea
-          id="input"
-          rows="1"
-          spellcheck="false"
-          autocapitalize="off"
-          autocomplete="off"
-          placeholder="verb.scope param=value   (Tab to complete, ↑/↓ history)"
-          aria-label="command input"
-        ></textarea>
+        <span class="input-field">
+          <span class="input-ghost" aria-hidden="true"
+            ><span id="ghost-typed"></span><span id="ghost-rest"></span
+          ></span>
+          <textarea
+            id="input"
+            rows="1"
+            spellcheck="false"
+            autocapitalize="off"
+            autocomplete="off"
+            placeholder="verb.scope param=value   (Tab to complete, ↑/↓ history)"
+            aria-label="command input"
+          ></textarea>
+        </span>
         <span
           class="ai-input-progress"
           id="ai-input-progress"
@@ -593,6 +598,14 @@
           <span class="risk-indicator-dot" aria-hidden="true"></span>
           <span class="risk-indicator-label">risk</span>
         </span>
+        <button
+          class="input-toggle"
+          id="ask-next"
+          type="button"
+          title="Ask AI for the next command. Sends your last 20 commands without their output, and only types the answer."
+        >
+          Next?
+        </button>
         <button
           class="input-toggle"
           id="batch-toggle"
@@ -1333,6 +1346,23 @@ list.*&#10;show.*&#10;explain.*&#10;check.*</textarea
             </p>
             <pre><code id="knowledge-wait-example">run.script path=./scripts/start.sh shell=bash &amp;&amp; wait.time seconds=2 &amp;&amp; tail.file file=app.log lines=40</code></pre>
             <pre><code id="knowledge-wait-short-example">create.file name=ready.txt &amp;&amp; wait.time ms=500 &amp;&amp; read.file name=ready.txt</code></pre>
+          </article>
+
+          <article class="knowledge-section">
+            <h3>Typing Less</h3>
+            <p>
+              Grey text suggests a command from your own history; press
+              <kbd>→</kbd> to accept it. <kbd>Tab</kbd> expands familiar names,
+              and on an empty line lists what you usually run next.
+            </p>
+            <pre><code>touch notes.md
+mkdir docs
+cr.fi docs/index.md</code></pre>
+            <p class="knowledge-note">
+              <strong>Next?</strong>, or <code>?</code> alone, asks your AI
+              provider. It gets your last 20 commands with secrets removed, and
+              no output. Suggestions are typed for you, never run.
+            </p>
           </article>
 
           <article class="knowledge-section">

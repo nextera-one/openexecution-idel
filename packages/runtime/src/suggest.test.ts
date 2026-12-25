@@ -56,7 +56,7 @@ describe("predicting the next command", () => {
       "create.folder name=c",
     ];
     const [best] = suggest(pastCommands(records(history), registry), registry, { now: NOW, cwd: "/w" });
-    expect(best).toEqual({ command: "create.file name=c/index.md", reason: "next", times: 2 });
+    expect(best).toEqual({ command: "create.file name=c/index.md", reason: "next", times: 2, confident: true });
     // The folder name is new every time, so only the constant part is offered.
     expect(next([...history, "create.file name=c/index.md"])[0]).toBe("create.folder name=");
   });
@@ -149,7 +149,7 @@ it("learns from the audit log across sessions", async () => {
     }
     const second = await runtime();
     await second.run("create.folder name=c", ctx);
-    expect((await second.suggest({ cwd: root }))[0]).toEqual({ command: "create.file name=c/x.md", reason: "next", times: 2 });
+    expect((await second.suggest({ cwd: root }))[0]).toEqual({ command: "create.file name=c/x.md", reason: "next", times: 2, confident: true });
   } finally {
     await rm(root, { recursive: true, force: true });
   }

@@ -326,8 +326,9 @@ and v1 self-anchored manifests must be re-promoted.
 
 ## Typing less
 
-`idel terminal` helps you write commands in three ways. None of them runs
-anything: you see the full command first, and it goes through the same policy.
+`idel terminal` and the web terminal help you write commands in three ways. None
+of them runs anything: you see the full command first, and it goes through the
+same policy.
 
 - **Shorthand.** `touch a.txt`, `mv a b`, `ls src`, or initials such as
   `cr.fi a.txt`, then <kbd>Tab</kbd>, become the full command:
@@ -337,8 +338,9 @@ anything: you see the full command first, and it goes through the same policy.
   and carries names over: after `create.folder name=docs` it offers
   `create.file name=docs/index.md` if that is your habit. <kbd>Tab</kbd> on an
   empty line lists the likely commands, and <kbd>↑</kbd> reaches earlier sessions.
-- **AI, only when you ask.** `?` alone asks your configured provider for the next
-  command and types the answer for you to run or edit. It sends your last 20
+- **AI, only when you ask.** `?` alone, or **Next?** in the web terminal, asks your
+  configured provider for the next command and types the answer for you to run or
+  edit. It sends your last 20
   commands with secrets removed, whether each worked, and your operating system,
   but no output or file contents. Each request may cost money on an API key.
 
