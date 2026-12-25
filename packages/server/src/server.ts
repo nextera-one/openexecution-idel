@@ -1380,9 +1380,20 @@ function sendJson(
   res.end(body);
 }
 
+/** For each stream, the comment that follows its last event. */
+const trailers = new WeakMap<ServerResponse, NodeJS.Timeout>();
+
+/**
+ * Sends an event, and a comment once the stream has been quiet for a moment.
+ * When two pieces arrive together, WebKitGTK hands over the second only once
+ * more follows, so without the comment the last output of a shell would stay
+ * hidden until the next key.
+ */
 function writeSse(res: ServerResponse, event: string, data: unknown): void {
-  res.write(`event: ${event}\n`);
-  res.write(`data: ${JSON.stringify(data)}\n\n`);
+  res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+  clearTimeout(trailers.get(res));
+  const comment = () => void (res.writableEnded || res.destroyed || res.write(":\n\n"));
+  trailers.set(res, setTimeout(comment, 40).unref());
 }
 
 function setCors(res: ServerResponse, origin?: string): void {

@@ -1180,6 +1180,44 @@ describe("startServer — enabled native terminal boundary", () => {
     }
   });
 
+  it("sends each event whole, and a comment after the last of a burst", async () => {
+    const streaming = await startServer({
+      runtime: new Runtime({ registry, policy: defaultPolicy() }),
+      port: 0,
+      cwd: await sandbox(),
+      authRequired: false,
+      agents: {
+        default: "claude-code",
+        providers: {
+          "claude-code": () => ({
+            async *ask(): AsyncGenerator<unknown> {
+              yield { type: "text", text: "one" };
+              yield { type: "text", text: "two" };
+              await new Promise((resolve) => setTimeout(resolve, 100));
+              yield { type: "text", text: "three" };
+            },
+          }),
+        },
+      },
+    });
+    try {
+      const pieces = await new Promise<string[]>((resolve, reject) => {
+        const found: string[] = [];
+        const headers = { "content-type": "application/json" };
+        httpRequest(`${streaming.url}/api/agent/stream`, { method: "POST", headers }, (res) => {
+          res.setEncoding("utf8").on("data", (piece: string) => found.push(piece)).on("end", () => resolve(found));
+        })
+          .on("error", reject)
+          .end(JSON.stringify({ intent: "hi" }));
+      });
+      const text = pieces.join("");
+      expect([...text.matchAll(/^:$|"text":"(\w+)"/gm)].map((match) => match[1] ?? match[0])).toEqual(["one", "two", ":", "three"]);
+      expect(pieces.every((piece) => /^(event: |:)/.test(piece) && piece.endsWith("\n\n"))).toBe(true);
+    } finally {
+      await streaming.close();
+    }
+  });
+
   it("closes although a browser holds a connection it never used", async () => {
     const spareServer = await startServer({
       runtime: new Runtime({ registry, policy: defaultPolicy() }),

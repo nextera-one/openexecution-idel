@@ -48,6 +48,7 @@ export async function readServerEvents(body, onEvent) {
     while ((end = buffer.indexOf("\n\n")) !== -1) {
       const frame = buffer.slice(0, end);
       buffer = buffer.slice(end + 2);
+      if (frame.startsWith(":")) continue; // a comment
       let event = "message";
       let data = "";
       for (const line of frame.split("\n")) {

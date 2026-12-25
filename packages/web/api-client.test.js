@@ -40,7 +40,7 @@ describe("web API client", () => {
   });
 
   it("reads server events that arrive in pieces", async () => {
-    const parts = ["event: te", 'xt\ndata: {"text":"é', '"}\n', "\nevent: broken\ndata: {\n\nevent: done\n\nevent: cut"];
+    const parts = ["event: te", 'xt\ndata: {"text":"é', '"}\n', "\nevent: broken\ndata: {\n\n:\n\nevent: done\n\nevent: cut"];
     const body = new ReadableStream({
       start(controller) {
         // One byte at a time, so letters of several bytes are split too.
