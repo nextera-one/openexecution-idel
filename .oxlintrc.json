@@ -21,7 +21,7 @@
   },
   "overrides": [
     {
-      "files": ["website/**/*.test.mjs", "desktop/**/*.test.cjs"],
+      "files": ["website/**/*.test.mjs", "desktop/**/*.test.cjs", "packages/web/browser/*.test.mjs"],
       "rules": { "typescript/no-floating-promises": "off" }
     }
   ]

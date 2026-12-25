@@ -458,7 +458,7 @@ parse → resolve → coerce → safety (two-phase) → policy → plan → exec
 | `packages/runtime` | Orchestrates the whole pipeline; handles native passthrough, approval, meta commands, and outcome assembly. |
 | `packages/server` | A dependency-free local HTTP+SSE boundary over the runtime (`idel serve`). Backs the web/Electron desktop terminal; every request still flows through the full safety/policy/OpenLogs pipeline. |
 | `packages/agent` | The embedded AI console: connects Claude Code, Anthropic, OpenAI, or Gemini to a constrained IDEL proposal surface, plus `idel learn` (CLI → IDEL draft). API keys live in the host process, never the browser. |
-| `packages/web` | The dependency-free static web terminal + landing page (no build step). Served by `idel serve --static`. |
+| `packages/web` | The dependency-free static web terminal + landing page (no build step). Served by `idel serve --static`. `public/terminal.js` starts the page; each feature is a module in `public/terminal/`. |
 | `packages/vscode-extension` | VS Code `.idel` coloring, shared-parser diagnostics, autocomplete, hover help, and the embedded `/terminal.html` UI. Includes local install/uninstall scripts. |
 | `packages/cli` | The `idel` executable, flag parsing, rendering, completion, the interactive terminal, `idel ask`, `idel learn`, and `idel serve`. |
 
@@ -636,11 +636,14 @@ These let CI fail closed: a blocked or approval-required command never returns `
 pnpm test           # Vitest suite plus the desktop shell tests
 pnpm lint           # oxlint with type information; warnings fail
 pnpm typecheck      # full TypeScript project build/type-check
-pnpm check:web      # static UI syntax, CSP hygiene, duplicate-id, and button checks
+pnpm test:browser   # the web terminal in Chrome, against a real server
+pnpm check:web      # static UI syntax, imports, CSP hygiene, duplicate-id, and button checks
 pnpm check:package  # bundled OpenLogs package + self-contained CLI deploy artifact
 ```
 
 Coverage spans the parser (quoting/booleans/paths), registry schema validation, the safety engine (root/home/device/symlink/empty-target/glob cases), policy evaluation (all five actions plus the CRITICAL floor), POSIX and PowerShell plan snapshots, OpenLogs redaction, end-to-end runtime flows (including commands refused when their audit record cannot be written), the agent loop on **both** providers — the API/SDK path (multi-turn tool use, max-steps cap, tool-error recovery, API-error handling, per-call approval gate) and the subscription/`claude`-CLI path (a fake spawn driving multi-round plans, block enforcement, real-run approval, non-JSON fallback) — provider selection precedence, `idel learn` (fail-closed validation, hostile-name rejection, and test round-tripping through a real runtime), and the HTTP server (static serving, traversal guard, registry-id validation, injected-agent SSE, and the real-run approval round-trip). Destructive tests run only in temp directories.
+
+The browser tests use the installed Chrome; set `IDEL_TEST_BROWSER` to the path of another Chromium-based browser.
 
 ---
 

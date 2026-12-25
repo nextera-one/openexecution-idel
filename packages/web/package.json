@@ -10,6 +10,14 @@
   "files": [
     "public"
   ],
+  "devDependencies": {
+    "@openexecution/openlogs": "workspace:*",
+    "@openexecution/policy": "workspace:*",
+    "@openexecution/registry": "workspace:*",
+    "@openexecution/runtime": "workspace:*",
+    "@openexecution/server": "workspace:*",
+    "playwright-core": "^1.66.1"
+  },
   "license": "MIT",
   "author": "Nextera One",
   "repository": {

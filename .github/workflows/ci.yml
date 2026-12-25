@@ -61,6 +61,11 @@ jobs:
           pnpm check:web
           pnpm check:vscode
 
+      # GitHub's Ubuntu runners come with Chrome.
+      - name: Test the web terminal in a browser
+        if: matrix.os == 'ubuntu-latest' && matrix.node == 24
+        run: pnpm test:browser
+
       - name: Check publishable OpenLogs artifact
         run: pnpm check:package
 

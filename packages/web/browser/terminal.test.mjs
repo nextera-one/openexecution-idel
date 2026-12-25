@@ -1,0 +1,257 @@
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
+import { after, before, describe, it } from "node:test";
+
+import { launchBrowser, openTerminal } from "./harness.mjs";
+
+let browser;
+before(async () => {
+  browser = await launchBrowser();
+});
+after(() => browser?.close());
+
+/** Open a terminal, run the steps, and require that the page reported no errors. */
+function check(name, options, steps) {
+  it(name, async () => {
+    const terminal = await openTerminal(browser, options);
+    try {
+      await steps(terminal);
+      assert.deepEqual(terminal.problems, []);
+    } finally {
+      await terminal.close();
+    }
+  });
+}
+
+const visible = (locator) => locator.waitFor({ state: "visible" });
+const hidden = (locator) => locator.waitFor({ state: "hidden" });
+const rule = (command, action) => ({ rules: [{ match: { command }, action }, { match: {}, action: "allow" }] });
+
+describe("web terminal", { concurrency: 4 }, () => {
+  check("runs a command and records it", { files: { "note.txt": "hello from disk\n" } }, async ({ page, run, results, cwd }) => {
+    await run("create.file name=made.txt");
+    await visible(results.filter({ hasText: "executed" }));
+    assert.equal(await readFile(join(cwd, "made.txt"), "utf8"), "");
+    await run("read.file name=note.txt");
+    await visible(page.getByText("hello from disk"));
+    await page.waitForFunction(() => document.querySelectorAll("#logs > *").length >= 2);
+    await page.click("#verify-logs");
+    await page.waitForFunction(() => /verified|intact|valid/i.test(document.getElementById("audit-verify-status").textContent));
+  });
+
+  check("shows why a command was blocked", { policy: rule("show.path", "block") }, async ({ run, results }) => {
+    await run("show.path");
+    await visible(results.filter({ hasText: "BLOCKED. No files were changed." }));
+  });
+
+  for (const [button, outcome] of [["Approve", "executed"], ["Decline", "BLOCKED"]]) {
+    check(`asks before a command the policy holds back: ${button}`, { policy: rule("create.file", "approval_required") }, async ({ page, run, results, cwd }) => {
+      await run("create.file name=held.txt");
+      await page.locator(".approval").getByRole("button", { name: button, exact: true }).click();
+      await visible(results.nth(1).filter({ hasText: outcome }));
+      const exists = await readFile(join(cwd, "held.txt")).then(() => true, () => false);
+      assert.equal(exists, button === "Approve");
+    });
+  }
+
+  check("completes, shows risk while typing, and recalls history", {}, async ({ page, run, input, results }) => {
+    await input.pressSequentially("create.fi");
+    await visible(page.locator("#completions li", { hasText: "create.file" }).first());
+    await input.press("Tab");
+    assert.equal(await input.inputValue(), "create.file");
+    await input.pressSequentially(" na");
+    await visible(page.locator("#completions li", { hasText: "name=" }));
+    await input.press("Tab");
+    assert.equal(await input.inputValue(), "create.file name=");
+    await input.fill("remove.folder name=dist");
+    await page.waitForFunction(() => /high/i.test(document.getElementById("risk-indicator").textContent));
+    await input.fill("");
+    await run("show.path");
+    await results.nth(0).waitFor();
+    await run("list.folder");
+    await results.nth(1).waitFor();
+    // A late answer for the submitted line must not reopen the list and take the arrow keys.
+    await page.waitForTimeout(300);
+    assert.equal(await page.locator("#completions").isVisible(), false);
+    await input.press("ArrowUp");
+    assert.equal(await input.inputValue(), "list.folder");
+    await input.press("ArrowUp");
+    assert.equal(await input.inputValue(), "show.path");
+    await input.press("ArrowDown");
+    await input.press("ArrowDown");
+    assert.equal(await input.inputValue(), "");
+  });
+
+  check("runs batches, and stops at the first failure", {}, async ({ page, run, results, input }) => {
+    await run("create.folder name=a && create.file name=a/b.txt");
+    await visible(results.nth(1));
+    await page.click("#batch-toggle");
+    await input.fill("create.file name=one.txt\nread.file name=missing.txt\ncreate.file name=two.txt");
+    await input.press("Control+Enter");
+    await visible(page.locator(".term-output").getByText("batch stopped at step 2; 1 step(s) skipped"));
+  });
+
+  check("opens and closes tabs with the keyboard", {}, async ({ page, run, results }) => {
+    await run("show.path");
+    await results.waitFor();
+    await page.click("#new-terminal");
+    const tabs = page.getByRole("tab");
+    assert.equal(await tabs.count(), 2);
+    assert.equal(await tabs.nth(1).getAttribute("aria-selected"), "true");
+    assert.equal(await results.count(), 0);
+    await tabs.nth(1).focus();
+    await page.keyboard.press("ArrowLeft");
+    assert.equal(await tabs.nth(0).getAttribute("aria-selected"), "true");
+    assert.equal(await results.count(), 1);
+    await tabs.nth(1).focus();
+    await page.keyboard.press("Delete");
+    assert.equal(await tabs.count(), 1);
+  });
+
+  check("opens every dialog from the actions menu and closes it with Escape", {}, async ({ page }) => {
+    for (const [button, dialog] of [
+      ["search-open", "search-dialog"],
+      ["palette-open", "palette-dialog"],
+      ["workflow-open", "workflow-dialog"],
+      ["dictionary-open", "dictionary-dialog"],
+      ["knowledge-open", "knowledge-dialog"],
+      ["policy-open", "policy-dialog"],
+      ["setup-open", "setup-check-dialog"],
+      ["preferences-open", "preferences-dialog"],
+    ]) {
+      await page.click("#actions-menu-open");
+      await page.click(`#${button}`);
+      await visible(page.locator(`#${dialog}`));
+      await page.keyboard.press("Escape");
+      await hidden(page.locator(`#${dialog}`));
+    }
+    await page.click("#connect-open");
+    await visible(page.locator("#connect-dialog"));
+  });
+
+  check("finds commands in the dictionary, the palette, and past output", {}, async ({ page, run, results, input }) => {
+    await run("show.path");
+    await results.waitFor();
+    await page.keyboard.press("Control+Shift+F");
+    await page.fill("#search-input", "show.path");
+    await page.locator("#search-results > *").first().waitFor();
+    await page.keyboard.press("Escape");
+
+    await page.keyboard.press("Control+K");
+    await page.fill("#palette-search", "list.folder");
+    await visible(page.locator("#palette-results").getByText("list.folder").first());
+    await page.keyboard.press("Enter");
+    assert.match(await input.inputValue(), /^list\.folder/);
+
+    await page.click("#actions-menu-open");
+    await page.click("#dictionary-open");
+    await page.fill("#dictionary-search", "mkdir");
+    await visible(page.locator("#dictionary-results").getByText("create.folder").first());
+  });
+
+  check("explains a policy decision without running it", {}, async ({ page }) => {
+    await page.click("#actions-menu-open");
+    await page.click("#policy-open");
+    await page.fill("#policy-command", "remove.folder name=dist");
+    await page.click("#policy-evaluate");
+    await page.waitForFunction(() => /high/i.test(document.getElementById("policy-result").textContent));
+    assert.equal(await page.locator("#logs").getByText("remove.folder").count(), 0);
+  });
+
+  check("saves and runs a workflow", {}, async ({ page, run, results }) => {
+    await page.click("#actions-menu-open");
+    await page.click("#workflow-open");
+    await page.fill("#workflow-name", "setup");
+    await page.fill("#workflow-command", "create.folder name=w");
+    await page.click("#workflow-save");
+    await visible(page.locator("#workflow-list").getByText("setup").first());
+    await page.keyboard.press("Escape");
+    await run("run.workflow name=setup");
+    await visible(results.filter({ hasText: "create.folder" }));
+  });
+
+  check("keeps appearance choices after a reload", {}, async ({ page }) => {
+    await page.click("#appearance-menu-open");
+    await page.click('#appearance-menu-dialog [data-theme="light"]');
+    await page.click('#appearance-menu-dialog [data-palette="green"]');
+    const classes = () => page.evaluate(() => document.body.className);
+    const chosen = await classes();
+    assert.match(chosen, /light/);
+    await page.reload();
+    await page.getByRole("tab").first().waitFor();
+    assert.equal(await classes(), chosen);
+  });
+
+  check("edits a file", { files: { "note.txt": "before\n" } }, async ({ page, run, cwd }) => {
+    await run("open.editor file=note.txt");
+    const editor = page.locator("textarea:not(#input):visible").first();
+    await editor.waitFor();
+    assert.equal(await editor.inputValue(), "before\n");
+    await editor.fill("after\n");
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    for (let tries = 0; tries < 50 && (await readFile(join(cwd, "note.txt"), "utf8")) !== "after\n"; tries++) await page.waitForTimeout(50);
+    assert.equal(await readFile(join(cwd, "note.txt"), "utf8"), "after\n");
+  });
+
+  check("fits a phone", { context: { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true } }, async ({ page, run, results }) => {
+    await run("show.path");
+    await results.waitFor();
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    assert.ok(overflow <= 0, `page is ${overflow}px too wide`);
+  });
+});
+
+describe("Ask AI", { concurrency: 4 }, () => {
+  const asking = (events) => ({ async *ask(_intent, approve) { yield* events(approve); } });
+
+  check("renders the answer as text, never as markup", {
+    agent: asking(async function* () {
+      yield { type: "text", text: "Use **bold** and `code`.\n\n<img src=x onerror=\"window.injected=1\">\n\n[bad](javascript:alert(1)) [good](https://example.com/)" };
+      yield { type: "done", stopReason: "end_turn", text: "" };
+    }),
+  }, async ({ page, run }) => {
+    await page.click("#mode-ask");
+    await run("how?");
+    const answer = page.locator(".markdown-line").last();
+    await visible(answer.locator("strong", { hasText: "bold" }));
+    assert.equal(await answer.locator("img").count(), 0);
+    assert.equal(await page.evaluate(() => window.injected), undefined);
+    assert.deepEqual(await answer.locator("a").evaluateAll((links) => links.map((link) => link.href)), ["https://example.com/"]);
+  });
+
+  for (const [button, expected] of [["Approve", true], ["Decline", false]]) {
+    check(`waits for a person before a real run: ${button}`, {
+      agent: asking(async function* (approve) {
+        const approved = await approve({ command: "create.file name=x.txt", outcome: undefined });
+        yield { type: "text", text: `approved=${approved}` };
+        yield { type: "done", stopReason: "end_turn", text: "" };
+      }),
+    }, async ({ page, run }) => {
+      await page.click("#mode-ask");
+      await run("make a file");
+      const card = page.locator(".approval");
+      await visible(card);
+      assert.equal(await page.locator(".markdown-line").count(), 0);
+      await card.getByRole("button", { name: button, exact: true }).click();
+      await visible(page.locator(".markdown-line", { hasText: `approved=${expected}` }));
+    });
+  }
+
+  check("explains setup when no provider is configured", {}, async ({ page }) => {
+    await page.click("#mode-ask");
+    await visible(page.locator("#claude-setup-dialog"));
+    assert.equal(await page.locator("#mode-idel").evaluate((node) => node.classList.contains("active")), true);
+  });
+});
+
+describe("native shell", { skip: process.platform === "win32" && "needs a POSIX shell" }, () => {
+  check("runs in a tab when enabled", { native: true }, async ({ page }) => {
+    await page.click("#new-native-terminal");
+    const screen = page.locator(".xterm-screen");
+    await screen.waitFor();
+    await screen.click();
+    await page.keyboard.type("echo $((40+2))\n");
+    await page.waitForFunction(() => document.querySelector(".xterm-rows")?.textContent.includes("$((40+2))42"));
+  });
+});
