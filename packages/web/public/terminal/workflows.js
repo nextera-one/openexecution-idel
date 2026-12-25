@@ -1,7 +1,7 @@
 // Saved workflows.
 
-import { clearTerminalLines, isSingleLocalClearCommand } from "./clear.js";
-import { multilineCommands, parseIdelLine } from "./command-line.js";
+import { clearTerminalLines } from "./clear.js";
+import { isSingleLocalClearCommand, multilineCommands, parseIdelLine } from "../text/command-line.js";
 import { $, input, workflowCommand, workflowName } from "./dom.js";
 import { focusActiveInput, resizeCommandInput } from "./input.js";
 import { line } from "./output.js";

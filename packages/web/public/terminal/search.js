@@ -2,7 +2,7 @@
 
 import { formatAskTurnTime } from "./ask-context.js";
 import { copyLineText } from "./clipboard.js";
-import { parseIdelLine } from "./command-line.js";
+import { parseIdelLine } from "../text/command-line.js";
 import { $ } from "./dom.js";
 import { focusActiveInput } from "./input.js";
 import { commandFromLineText, terminalLines } from "./output.js";

@@ -1,4 +1,4 @@
-// Syntax colors for the file editor and code blocks.
+// Syntax colors for the file editor and code blocks, as pieces of text to show.
 
 const htmlRules = [
   { className: "tok-comment", re: /<!--[\s\S]*?-->/y },
@@ -57,7 +57,8 @@ export function languageForPath(file) {
   return "text";
 }
 
-export function highlightCode(code, language) {
+/** The code as pieces in order. `cls` is a `tok-…` class, or empty for plain text. */
+export function highlightPieces(code, language) {
   if (language === "json") return highlightJson(code);
   if (language === "html") return highlightByRules(code, htmlRules);
   if (language === "css") return highlightByRules(code, cssRules);
@@ -65,7 +66,7 @@ export function highlightCode(code, language) {
   if (language === "markdown") return highlightByRules(code, markdownRules);
   if (language === "shell") return highlightByRules(code, shellRules);
   if (language === "yaml") return highlightByRules(code, yamlRules);
-  return escapeHtml(code);
+  return code ? [{ text: code, cls: "" }] : [];
 }
 
 function highlightJson(code) {
@@ -87,29 +88,25 @@ function highlightJson(code) {
 }
 
 function highlightByRules(code, rules) {
-  let out = "";
+  const pieces = [];
+  let plainFrom = 0;
   let i = 0;
   while (i < code.length) {
     let matched = false;
     for (const rule of rules) {
       rule.re.lastIndex = i;
       const m = rule.re.exec(code);
-      if (!m || m.index !== i) continue;
-      const raw = m[0];
-      const cls = rule.classify ? rule.classify(raw, code, i + raw.length) : rule.className;
-      out += `<span class="${cls}">${escapeHtml(raw)}</span>`;
-      i += raw.length;
+      if (!m || m.index !== i || m[0] === "") continue;
+      const text = m[0];
+      if (plainFrom < i) pieces.push({ text: code.slice(plainFrom, i), cls: "" });
+      pieces.push({ text, cls: rule.classify ? rule.classify(text, code, i + text.length) : rule.className });
+      i += text.length;
+      plainFrom = i;
       matched = true;
       break;
     }
-    if (!matched) {
-      out += escapeHtml(code[i]);
-      i++;
-    }
+    if (!matched) i++;
   }
-  return out;
-}
-
-function escapeHtml(s) {
-  return String(s).replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[c]);
+  if (plainFrom < code.length) pieces.push({ text: code.slice(plainFrom), cls: "" });
+  return pieces;
 }

@@ -2,10 +2,11 @@
 
 import { apiFetch } from "./api.js";
 import { refreshLogs } from "./audit-log.js";
-import { parseIdelLine } from "./command-line.js";
+import { parseIdelLine } from "../text/command-line.js";
 import { form } from "./dom.js";
-import { highlightCode, languageForPath } from "./highlight.js";
+import { highlightPieces, languageForPath } from "../text/highlight.js";
 import { renderOutcome } from "./outcome.js";
+import { drawPieces } from "./markdown.js";
 import { line } from "./output.js";
 import { shared } from "./state.js";
 import { closeTab, renderTabs, switchTab, tabs } from "./tabs.js";
@@ -148,7 +149,7 @@ function renderInlineEditor(file, content, language) {
     renderTabs();
   };
   const syncHighlight = () => {
-    code.innerHTML = highlightCode(ta.value, state.language) + "\n";
+    drawPieces(code, [...highlightPieces(ta.value, state.language), { text: "\n", cls: "" }]);
     pre.scrollTop = ta.scrollTop;
     pre.scrollLeft = ta.scrollLeft;
   };

@@ -2,7 +2,7 @@
 
 import { clipboardCopyBlocked, flashButton, showClipboardBlocked } from "./clipboard.js";
 import { $ } from "./dom.js";
-import { escapeRegExp } from "./markdown.js";
+import { escapeRegExp } from "../text/markdown.js";
 import { nativeTerminalBufferText } from "./native-terminal.js";
 import { activeOutput, tabForOutput } from "./tabs.js";
 

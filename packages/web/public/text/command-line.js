@@ -250,6 +250,71 @@ function endsWithTokenSeparator(value) {
   return quote === undefined && !escaped;
 }
 
+/** The `idel>` a person typed to run a command from Ask AI mode, or null. */
+export function idelPromptPrefix(value) {
+  return String(value ?? "").match(/^\s*idel>\s*/i)?.[0] ?? null;
+}
+
+export function idelPromptCommandValue(value) {
+  const prefix = idelPromptPrefix(value);
+  return prefix === null ? null : String(value).slice(prefix.length).trim();
+}
+
+/** The line with its last word replaced by a completion. The cursor goes to the end. */
+export function completeLine(value, completion) {
+  const { start } = lastTokenBounds(value);
+  return value.slice(0, start) + completion + completionSuffix(completion, value, start);
+}
+
+function completionSuffix(completion, value, start) {
+  const segmentStart = currentBatchSegmentStart(value);
+  const native = value.slice(segmentStart).trimStart().startsWith("!");
+  const isCommandName = !native && value.slice(segmentStart, start).trim() === "";
+  return isCommandName || /[=/\\.]$/.test(completion) ? "" : " ";
+}
+
+const CLEAR_COMMANDS = new Set(["clear", "clear.all", "clear.last", "clear.first", "clear.range", "cleare.all"]);
+const CLEAR_USAGE = "Usage: clear.all | clear.last limit=10 | clear.first limit=10 | clear.range from=2 to=5";
+
+export function isLocalClearCommand(command) {
+  return CLEAR_COMMANDS.has(parseIdelLine(command).command);
+}
+
+export function isSingleLocalClearCommand(command) {
+  if (!isLocalClearCommand(command)) return false;
+  try {
+    return splitBatchLine(command).length === 1;
+  } catch {
+    return false;
+  }
+}
+
+/** Which of `count` rows a clear command removes: { from, to } as in slice, or { error }. */
+export function rowsToClear(command, count) {
+  const { command: name, params, args } = parseIdelLine(command);
+  const wrong = (reason) => ({ from: 0, to: 0, error: `${reason} ${CLEAR_USAGE}` });
+  if (name === "clear.last" || name === "clear.first") {
+    const limit = positiveInteger(params.limit ?? args[0] ?? 1);
+    if (!limit) return wrong("limit must be a positive number.");
+    return name === "clear.last"
+      ? { from: Math.max(0, count - limit), to: count, error: "" }
+      : { from: 0, to: Math.min(limit, count), error: "" };
+  }
+  if (name === "clear.range") {
+    const from = positiveInteger(params.from);
+    const to = positiveInteger(params.to);
+    if (!from || !to) return wrong("from and to must be positive row numbers.");
+    if (from > to) return wrong("from must be less than or equal to to.");
+    return { from: Math.min(from - 1, count), to: Math.min(to, count), error: "" };
+  }
+  return { from: 0, to: count, error: "" };
+}
+
+function positiveInteger(value) {
+  const number = Number(value);
+  return Number.isInteger(number) && number > 0 ? number : 0;
+}
+
 export function multilineCommands(value) {
   return String(value)
     .split(/\r?\n/)

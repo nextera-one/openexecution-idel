@@ -2,7 +2,7 @@
 
 import { apiFetch } from "./api.js";
 import { refreshLogs } from "./audit-log.js";
-import { parseLearnCommand } from "./command-line.js";
+import { parseLearnCommand } from "../text/command-line.js";
 import { invalidateDictionary } from "./dictionary.js";
 import { line } from "./output.js";
 

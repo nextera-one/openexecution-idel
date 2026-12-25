@@ -1,7 +1,7 @@
 // The completion list under the input box.
 
 import { apiFetch } from "./api.js";
-import { currentBatchSegmentStart, lastTokenBounds } from "./command-line.js";
+import { completeLine, idelPromptPrefix } from "../text/command-line.js";
 import { completionsEl, input } from "./dom.js";
 import { currentInputSegment, resizeCommandInput } from "./input.js";
 import { shared } from "./state.js";
@@ -117,20 +117,11 @@ export function applyCompletion(c) {
   // The server returns whole-token suggestions; replace the last token.
   const context = currentCompletionContext();
   if (!context) return hideCompletions();
-  const segment = context.segment;
-  const value = context.value;
-  const bounds = lastTokenBounds(value);
-  const replacement =
-    value.slice(0, bounds.start) +
-    c +
-    value.slice(bounds.end) +
-    completionSuffix(c, value, bounds);
-  const commandStart = segment.start + context.prefix.length;
-  input.value =
-    input.value.slice(0, commandStart) +
-    replacement +
-    input.value.slice(segment.end);
-  const cursor = commandStart + replacement.length;
+  const { segment, prefix, value } = context;
+  const start = segment.start + prefix.length;
+  const completed = completeLine(value, c);
+  input.value = input.value.slice(0, start) + completed + input.value.slice(segment.end);
+  const cursor = start + completed.length;
   input.setSelectionRange?.(cursor, cursor);
   hideCompletions();
   resizeCommandInput();
@@ -147,28 +138,6 @@ function currentCompletionContext() {
 }
 
 export function idelPromptSegment(segment) {
-  const match = segment.value.match(/^(\s*idel>\s*)/i);
-  if (!match) return null;
-  const prefix = match[1];
-  return { segment, prefix, value: segment.value.slice(prefix.length) };
-}
-
-export function idelPromptCommandValue(value) {
-  const match = String(value ?? "").match(/^\s*idel>\s*/i);
-  if (!match) return null;
-  return String(value ?? "").slice(match[0].length).trim();
-}
-
-function completionSuffix(c, value, bounds) {
-  if (isCommandCompletion(value, bounds)) return "";
-  if (c.endsWith("=") || c.endsWith("/") || c.endsWith("\\") || c.endsWith(".")) return "";
-  return " ";
-}
-
-function isCommandCompletion(value, bounds) {
-  const segmentStart = currentBatchSegmentStart(value);
-  const prefix = value.slice(segmentStart, bounds.start);
-  const segment = value.slice(segmentStart);
-  if (segment.trimStart().startsWith("!")) return false;
-  return prefix.trim() === "";
+  const prefix = idelPromptPrefix(segment.value);
+  return prefix === null ? null : { segment, prefix, value: segment.value.slice(prefix.length) };
 }

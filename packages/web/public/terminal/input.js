@@ -2,20 +2,21 @@
 
 import { askClaudeUnavailable, openClaudeSetupDialog } from "./ai-setup.js";
 import { runAsk } from "./ask.js";
-import { clearTerminalLines, isSingleLocalClearCommand } from "./clear.js";
+import { clearTerminalLines } from "./clear.js";
 import { clipboardPasteBlocked, queueNativePaste, showClipboardBlocked } from "./clipboard.js";
 import {
   askAiIntent,
+  idelPromptCommandValue,
   isAskAiCommand,
   isBatchLine,
   isEditorCommand,
+  isSingleLocalClearCommand,
   multilineCommands,
   parseLearnCommand,
-} from "./command-line.js";
+} from "../text/command-line.js";
 import {
   applyCompletion,
   hideCompletions,
-  idelPromptCommandValue,
   updateCompletionSelection,
   updateCompletions,
   visibleCompletionCount,

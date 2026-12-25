@@ -1,7 +1,7 @@
 // The searchable command dictionary.
 
 import { apiFetch } from "./api.js";
-import { quoteDictionaryValue, tokenizeIdel } from "./command-line.js";
+import { quoteDictionaryValue, tokenizeIdel } from "../text/command-line.js";
 import { $, dictionaryDialog, input } from "./dom.js";
 import { focusActiveInput } from "./input.js";
 import { shared } from "./state.js";

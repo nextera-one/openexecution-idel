@@ -2,8 +2,8 @@
 
 import { postSse } from "./api.js";
 import { refreshLogs } from "./audit-log.js";
-import { clearTerminalLines, isLocalClearCommand } from "./clear.js";
-import { multilineCommands } from "./command-line.js";
+import { clearTerminalLines } from "./clear.js";
+import { isLocalClearCommand, multilineCommands } from "../text/command-line.js";
 import { outcomeSucceeded, renderCommandApprovalPrompt, renderOutcome } from "./outcome.js";
 import { line, markdownLine } from "./output.js";
 import { handleWorkflowCommand, isWorkflowCommand } from "./workflows.js";

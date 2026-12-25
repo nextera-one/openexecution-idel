@@ -3,7 +3,7 @@
 import { askClaudeUnavailable, openClaudeSetupDialog } from "./ai-setup.js";
 import { runAsk } from "./ask.js";
 import { copyLineText } from "./clipboard.js";
-import { quoteDictionaryValue } from "./command-line.js";
+import { quoteDictionaryValue } from "../text/command-line.js";
 import { $, input, workflowCommand, workflowName } from "./dom.js";
 import { resizeCommandInput, submitCommandInput } from "./input.js";
 import { renderMarkdown } from "./markdown.js";

@@ -1,8 +1,7 @@
 // Live risk level for the command being typed. Nothing runs.
 
 import { apiFetch } from "./api.js";
-import { isSingleLocalClearCommand } from "./clear.js";
-import { parseLearnCommand } from "./command-line.js";
+import { isSingleLocalClearCommand, parseLearnCommand } from "../text/command-line.js";
 import { idelPromptSegment } from "./completion.js";
 import { $, form } from "./dom.js";
 import { currentInputSegment } from "./input.js";
