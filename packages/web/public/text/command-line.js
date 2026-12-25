@@ -268,14 +268,8 @@ export function idelPromptCommandValue(value) {
 /** The line with its last word replaced by a completion. The cursor goes to the end. */
 export function completeLine(value, completion) {
   const { start } = lastTokenBounds(value);
-  return value.slice(0, start) + completion + completionSuffix(completion, value, start);
-}
-
-function completionSuffix(completion, value, start) {
-  const segmentStart = currentBatchSegmentStart(value);
-  const native = value.slice(segmentStart).trimStart().startsWith("!");
-  const isCommandName = !native && value.slice(segmentStart, start).trim() === "";
-  return isCommandName || /[=/\\.]$/.test(completion) ? "" : " ";
+  // What ends in one of these goes on: name=, folder/, a scope.
+  return value.slice(0, start) + completion + (/[=/\\.]$/.test(completion) ? "" : " ");
 }
 
 const CLEAR_COMMANDS = new Set(["clear", "clear.all", "clear.last", "clear.first", "clear.range", "cleare.all"]);

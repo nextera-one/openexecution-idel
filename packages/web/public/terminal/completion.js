@@ -143,6 +143,8 @@ export function applyCompletion(c) {
   hideCompletions();
   resizeCommandInput();
   input.focus();
+  // What can come next: the parameters of the command, say.
+  void updateCompletions();
 }
 
 function currentCompletionContext() {

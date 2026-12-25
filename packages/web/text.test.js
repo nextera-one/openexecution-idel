@@ -60,10 +60,11 @@ describe("command line text", () => {
   });
 
   it("replaces the last word with a completion", () => {
-    expect(completeLine("create.fi", "create.file")).toBe("create.file");
+    expect(completeLine("create.fi", "create.file")).toBe("create.file ");
+    expect(completeLine("read.file name=do", "name=docs/")).toBe("read.file name=docs/");
     expect(completeLine("create.file na", "name=")).toBe("create.file name=");
     expect(completeLine("create.file name=a.txt overwrite=t", "overwrite=true")).toBe("create.file name=a.txt overwrite=true ");
-    expect(completeLine("a.b && create.fi", "create.file")).toBe("a.b && create.file");
+    expect(completeLine("a.b && create.fi", "create.file")).toBe("a.b && create.file ");
     expect(completeLine('read.file name="my no', 'name="my notes.txt"')).toBe('read.file name="my notes.txt" ');
     expect(completeLine("!git sta", "status")).toBe("!git status ");
   });
