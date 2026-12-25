@@ -1,7 +1,5 @@
 import { hostname, userInfo, platform, homedir } from "node:os";
 import { readFile } from "node:fs/promises";
-import { existsSync } from "node:fs";
-import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 
 import { splitBatch } from "@openexecution/parser";
@@ -39,18 +37,17 @@ import { HELP_TEXT, VERSION } from "./help.js";
 import { runPackageCommand } from "./package-command.js";
 import { runUniversalCommand } from "./universal-command.js";
 import { loadStructureExecutionPlan } from "./structure-runner.js";
+import { webFolder } from "./web-folder.js";
 
 /** Process entry point. Returns the desired process exit code. */
 export async function main(argv: string[]): Promise<number> {
   if (argv[0] === "ui") {
-    const bundledWeb = fileURLToPath(new URL("../web/", import.meta.url));
-    const sourceWeb = fileURLToPath(new URL("../../web/public/", import.meta.url));
-    const staticDir = existsSync(join(bundledWeb, "terminal.html")) ? bundledWeb : sourceWeb;
-    if (!existsSync(join(staticDir, "terminal.html"))) {
-      process.stderr.write("IDEL web assets are missing. Reinstall the CLI package.\n");
+    const web = webFolder(argv.slice(1));
+    if ("error" in web) {
+      process.stderr.write(`${web.error}\n`);
       return 1;
     }
-    argv = ["serve", "--static", staticDir, "--open", ...argv.slice(1)];
+    argv = ["serve", "--static", web.path, "--open", ...web.args];
   }
   let inv;
   try {

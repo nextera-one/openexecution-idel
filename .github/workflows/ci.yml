@@ -81,3 +81,48 @@ jobs:
       # verifies the signed OpenLogs chain end to end on every supported OS.
       - name: Smoke test (CLI + signed OpenLogs)
         run: pnpm smoke
+
+  # The version of the web terminal built with Javelle, on trial beside today's.
+  # It must pass the same browser tests. GitHub's runners come with Chrome.
+  javelle-terminal:
+    name: Javelle terminal (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@v6
+        with:
+          version: 11.7.0
+
+      - name: Set up Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Set up Java
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+
+      # The build compares the checksum of the tool on every run, cached or not.
+      - name: Keep the Javelle tool
+        uses: actions/cache@v6
+        with:
+          path: packages/web-javelle/.build/tool
+          key: javelle-tool-${{ runner.os }}-${{ hashFiles('packages/web-javelle/javelle.tool.json') }}
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build
+        run: pnpm build && pnpm build:javelle
+
+      - name: Test in a browser
+        run: pnpm test:browser:javelle

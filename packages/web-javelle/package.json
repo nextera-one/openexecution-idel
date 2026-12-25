@@ -7,7 +7,7 @@
   "scripts": {
     "build": "node -e \"process.exit(0)\"",
     "build:javelle": "node scripts/build.mjs",
-    "test:browser": "node --test --test-reporter=spec \"browser/*.test.mjs\""
+    "test:browser": "node scripts/test.mjs"
   },
   "devDependencies": {
     "@openexecution/web": "workspace:*",

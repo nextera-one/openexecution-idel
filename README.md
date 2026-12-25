@@ -322,6 +322,15 @@ team-managed trust-store path when pins are provisioned separately. Never copy
 a key from an untrusted `.sig.json`; v2 manifests intentionally contain no key,
 and v1 self-anchored manifests must be re-promoted.
 
+**The Javelle version, on trial.** The same screens also exist as a Javelle app in `packages/web-javelle`. It uses the same server, address, and saved preferences, and passes the same browser tests. From a source checkout with Java 21:
+
+```bash
+pnpm ui:javelle            # build it and open it
+idel ui --javelle          # open the last build
+```
+
+The first build downloads the pinned Javelle tool (62 MB) and checks its SHA-256 before running it. Without `--javelle`, nothing changes and no Java is needed.
+
 ---
 
 ## Typing less
@@ -461,6 +470,7 @@ parse → resolve → coerce → safety (two-phase) → policy → plan → exec
 | `packages/server` | A dependency-free local HTTP+SSE boundary over the runtime (`idel serve`). Backs the web/Electron desktop terminal; every request still flows through the full safety/policy/OpenLogs pipeline. |
 | `packages/agent` | The embedded AI console: connects Claude Code, Anthropic, OpenAI, or Gemini to a constrained IDEL proposal surface, plus `idel learn` (CLI → IDEL draft). API keys live in the host process, never the browser. |
 | `packages/web` | The dependency-free static web terminal + landing page (no build step). Served by `idel serve --static`. `public/terminal.js` starts the page; each feature is a module in `public/terminal/`. |
+| `packages/web-javelle` | The same terminal built with the Javelle framework: pages in Java, a small script adapter, and the text rules and stylesheet of `packages/web`. On trial; `packages/web` stays the default. |
 | `packages/vscode-extension` | VS Code `.idel` coloring, shared-parser diagnostics, autocomplete, hover help, and the embedded `/terminal.html` UI. Includes local install/uninstall scripts. |
 | `packages/cli` | The `idel` executable, flag parsing, rendering, completion, the interactive terminal, `idel ask`, `idel learn`, and `idel serve`. |
 
@@ -639,6 +649,7 @@ pnpm test           # Vitest suite plus the desktop shell tests
 pnpm lint           # oxlint with type information; warnings fail
 pnpm typecheck      # full TypeScript project build/type-check
 pnpm test:browser   # the web terminal in Chrome, against a real server
+pnpm test:browser:javelle   # the same tests on the Javelle version, after pnpm build:javelle
 pnpm check:web      # static UI syntax, imports, CSP hygiene, duplicate-id, and button checks
 pnpm check:package  # bundled OpenLogs package + self-contained CLI deploy artifact
 ```
