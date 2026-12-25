@@ -133,6 +133,7 @@ public final class Shell {
   @Computed private String path(String what) { return "/api/native/" + tab.session + "/" + what; }
 
   public void start() {
+    ShellApi.notice(tab.id, "Direct OS shell: not parsed by IDEL and not written to OpenLogs.");
     int asked = round;
     ServerApi.call("POST", "/api/native/start", { "cols": cols, "rows": rows }, (status, info) -> {
       if (asked != round) {
@@ -147,7 +148,6 @@ public final class Shell {
       }
       adopt(info);
       ShellApi.notice(tab.id, shellName + " · " + folder);
-      ShellApi.notice(tab.id, "Direct OS shell: not parsed by IDEL and not written to OpenLogs.");
       follow();
     });
   }

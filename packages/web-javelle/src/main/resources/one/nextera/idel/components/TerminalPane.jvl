@@ -318,7 +318,7 @@ public final class TerminalPane {
 
   // Saved workflows
 
-  @Computed private List<Json> workflows() { return TextApi.readWorkflows(LocalStorage.get("idel.workflows", "")); }
+  @Computed private List<Json> workflows() { return TextApi.readWorkflows(PageApi.saved("idel.workflows", "")); }
 
   public void keepWorkflows(List<Json> next) {
     Json text = next;

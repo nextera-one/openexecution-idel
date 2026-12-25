@@ -42,7 +42,7 @@ export function launchBrowser({ touch = false } = {}) {
  * is a script, so no test needs a key or the network.
  */
 export async function openTerminal(browser, options = {}) {
-  const { agent, files = {}, policy = defaultPolicy(), context: contextOptions, native = false, server: serverOptions = {} } = options;
+  const { agent, files = {}, policy = defaultPolicy(), context: contextOptions, native = false, server: serverOptions = {}, firstVisit = false } = options;
   // Not the temp folder: on macOS writes there are HIGH risk and only dry-run.
   const cwd = await mkdtemp(join(homedir(), "idel-browser-"));
   for (const [name, content] of Object.entries(files)) await writeFile(join(cwd, name), content);
@@ -76,7 +76,7 @@ export async function openTerminal(browser, options = {}) {
   try {
     context = await (ownBrowser ?? browser).newContext({ viewport: { width: 1280, height: 800 }, ...contextOptions });
     // Firefox runs this on the blank first page too, which has no storage.
-    await context.addInitScript(() => {
+    if (!firstVisit) await context.addInitScript(() => {
       if (location.protocol === "http:") localStorage.setItem("idel.setup.dismissed", "1");
     });
     page = await context.newPage();

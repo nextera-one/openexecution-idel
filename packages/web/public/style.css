@@ -1336,6 +1336,7 @@ h1 {
   color: var(--red);
 }
 .native-toolbar .editor-btn {
+  flex: none;
   min-width: 0;
   height: 1.55rem;
   padding-inline: 0.48rem;

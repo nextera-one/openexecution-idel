@@ -53,7 +53,7 @@ public final class Workflows {
   public void begin() {
     Composables.useEventBus("idel.open").on(event -> {
       if (event.panel == "workflows") {
-        saved = TextApi.readWorkflows(LocalStorage.get("idel.workflows", ""));
+        saved = TextApi.readWorkflows(PageApi.saved("idel.workflows", ""));
         if (event.command) {
           name = "";
           commands = event.command;
@@ -74,7 +74,7 @@ public final class Workflows {
   public void keep(List<Json> workflows) {
     Json text = workflows;
     LocalStorage.set("idel.workflows", text.toString());
-    saved = TextApi.readWorkflows(LocalStorage.get("idel.workflows", ""));
+    saved = TextApi.readWorkflows(PageApi.saved("idel.workflows", ""));
   }
 
   public void save() {

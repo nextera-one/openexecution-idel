@@ -64,7 +64,7 @@ public final class MainLayout {
 
   @OnMounted
   public void begin() {
-    String remote = ServerApi.normalize(LocalStorage.get("idel.apiBase", ""));
+    String remote = ServerApi.normalize(PageApi.saved("idel.apiBase", ""));
     if (remote) { ServerApi.use(remote, ""); }
     restore();
     Composables.useEventBus("idel.set").on(event -> { change(event.name, event.value); });
@@ -96,16 +96,16 @@ public final class MainLayout {
       "ask.contextMode": ["none", "auto", "all", "selected"]
     };
     for (String name : choices.keys()) {
-      String saved = LocalStorage.get("idel." + name, "");
+      String saved = PageApi.saved("idel." + name, "");
       if (choices.get(name).contains(saved)) { next.set(name, saved); }
     }
-    next.showLogs = LocalStorage.get("idel.showLogs", "") != "false";
+    next.showLogs = PageApi.saved("idel.showLogs", "") != "false";
     for (String name : ["blockPaste", "blockCopy", "autoApprove.enabled"]) {
-      next.set(name, LocalStorage.get("idel." + name, "") == "true");
+      next.set(name, PageApi.saved("idel." + name, "") == "true");
     }
-    next.set("autoApprove.patterns", LocalStorage.get("idel.autoApprove.patterns", TextApi.defaultApprovalPatterns));
-    next.set("ask.transcript", TextApi.readTurns(LocalStorage.get("idel.ask.transcript", "")));
-    next.set("ask.contextSelected", TextApi.readPicks(LocalStorage.get("idel.ask.contextSelected", ""), next.get("ask.transcript")));
+    next.set("autoApprove.patterns", PageApi.saved("idel.autoApprove.patterns", TextApi.defaultApprovalPatterns));
+    next.set("ask.transcript", TextApi.readTurns(PageApi.saved("idel.ask.transcript", "")));
+    next.set("ask.contextSelected", TextApi.readPicks(PageApi.saved("idel.ask.contextSelected", ""), next.get("ask.transcript")));
     Stores.use("settings").set(next);
   }
 

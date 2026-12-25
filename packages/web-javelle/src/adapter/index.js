@@ -143,6 +143,8 @@ globalThis.PageApi = {
   confirm: (question) => confirm(question),
   /** The answer, or null if there is none. */
   ask: (question, suggestion) => prompt(question, suggestion),
+  /** What the browser has saved. Javelle 1.0.3 has a function for it that forgets the fallback. */
+  saved: (key, fallback) => localStorage.getItem(key) ?? fallback,
   copy: (text, then) => navigator.clipboard.writeText(text).then(() => then(true), () => then(false)),
 };
 

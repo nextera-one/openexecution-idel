@@ -229,6 +229,24 @@ describe("web terminal", { concurrency: 4 }, () => {
     await visible(page.locator("#dictionary-results").getByText("create.folder").first());
   });
 
+  check("opens the setup check until told not to, and starts with safe choices", { firstVisit: true }, async ({ page }) => {
+    const setup = page.locator("#setup-check-dialog");
+    await visible(setup);
+    await page.keyboard.press("Escape");
+    await hidden(setup);
+    await page.reload();
+    await visible(setup);
+    await page.click("#setup-dismiss");
+    await page.reload();
+    await page.locator("#status", { hasText: "online" }).waitFor();
+    await page.waitForTimeout(700);
+    await hidden(setup);
+    await page.click("#actions-menu-open");
+    await page.click("#preferences-open");
+    assert.equal(await page.locator("#pref-auto-approve-patterns").inputValue(), "list.*\nshow.*\nexplain.*\ncheck.*");
+    assert.equal(await page.locator("#pref-auto-approve").isChecked(), false);
+  });
+
   check("explains a policy decision without running it", {}, async ({ page }) => {
     await page.click("#actions-menu-open");
     await page.click("#policy-open");
@@ -326,6 +344,35 @@ describe("web terminal", { concurrency: 4 }, () => {
     const bytes = await readFile(await image.path());
     assert.equal(bytes.subarray(1, 4).toString(), "PNG");
     assert.ok(bytes.length > 2_000, `image of only ${bytes.length} bytes`);
+  });
+
+  check("hides secrets in an image unless told not to", { files: { "env.txt": "password=hunter22\nthe blue house\n" } }, async ({ page, run, results }) => {
+    await run("read.file name=env.txt");
+    await visible(results.filter({ hasText: "the blue house" }));
+    await page.evaluate(() => {
+      window.drawn = "";
+      CanvasRenderingContext2D.prototype.fillText = new Proxy(Reflect.get(CanvasRenderingContext2D.prototype, "fillText"), {
+        apply(draw, canvas, args) {
+          window.drawn += `${args[0]}\n`;
+          return Reflect.apply(draw, canvas, args);
+        },
+      });
+    });
+    const save = async () => {
+      await page.evaluate(() => { window.drawn = ""; });
+      await Promise.all([page.waitForEvent("download"), page.click("#screenshot-download")]);
+      return page.evaluate(() => window.drawn);
+    };
+    const line = page.locator(".line.cmd").last();
+    await line.hover();
+    await line.getByRole("button", { name: "Shot", exact: true }).click();
+    await page.fill("#screenshot-redact-text", "blue");
+    const hidden = await save();
+    assert.match(hidden, /password=/);
+    assert.doesNotMatch(hidden, /hunter22|blue/);
+    // The drawn switch lies over the checkbox, so the click has to go through it.
+    await page.locator("#screenshot-redact").click({ force: true });
+    assert.match(await save(), /password=hunter22\nthe blue house/);
   });
 
   check("keeps the clipboard out when told to", { context: { permissions: ["clipboard-read", "clipboard-write"] } }, async ({ page, input }) => {

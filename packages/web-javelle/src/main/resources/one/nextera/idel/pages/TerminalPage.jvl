@@ -99,7 +99,7 @@ public final class TerminalPage {
         next.nativeFailures = health.nativeAudit == null || health.nativeAudit.failures == null ? 0 : health.nativeAudit.failures;
         next.aiAvailable = health.agentAvailable != false;
         next.aiProviders = TextApi.knownProviders(health.agentProviders);
-        next.aiProvider = TextApi.pickProvider(next.aiProviders, LocalStorage.get("idel.ai.provider", ""), health.agentProvider);
+        next.aiProvider = TextApi.pickProvider(next.aiProviders, PageApi.saved("idel.ai.provider", ""), health.agentProvider);
       } else {
         next.status = remote == "" ? "○ offline: start `idel serve`" : "○ remote offline · " + remote;
         next.nativeAvailable = false;

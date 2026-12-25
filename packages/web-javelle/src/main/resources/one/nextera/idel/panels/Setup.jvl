@@ -30,6 +30,7 @@
 
 <code lang="java">
 import io.javelle.plugins.nativebridge.Json;
+import one.nextera.idel.components.npm.page.PageApi;
 import one.nextera.idel.components.npm.text.TextApi;
 
 /** What works in this workspace and what still needs setting up. Opens by itself until "Done" is chosen. */
@@ -45,7 +46,7 @@ public final class Setup {
         Composables.useEventBus("idel.registry").emit({});
       }
     });
-    if (LocalStorage.get("idel.setup.dismissed", "") == "") {
+    if (PageApi.saved("idel.setup.dismissed", "") == "") {
       Timers.setTimeout(() -> { Composables.useEventBus("idel.open").emit({ "panel": "setup" }); }, 450);
     }
   }
@@ -72,7 +73,7 @@ public final class Setup {
   @Computed private List<Json> checks() {
     Json now = Stores.use("session").get();
     List<Json> entries = Stores.use("registry").get().entries;
-    int workflows = TextApi.readWorkflows(LocalStorage.get("idel.workflows", "")).size();
+    int workflows = TextApi.readWorkflows(PageApi.saved("idel.workflows", "")).size();
     boolean packages = false;
     for (Json entry : entries) {
       if (entry.id.contains(".apt.") || entry.id.contains(".brew.") || entry.id.contains(".winget.")) { packages = true; }
