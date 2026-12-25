@@ -32,7 +32,7 @@ import {
   pasteConfirmDialog,
   pasteConfirmRun,
 } from "./dom.js";
-import { EFFECTS, applyTerminalEffect, reducedMotionMedia } from "./effects.js";
+import { applyTerminalEffect } from "./effects.js";
 import { initHeaderMenus } from "./header-menus.js";
 import { updateNativeTerminalAppearance } from "./native-terminal.js";
 import { line } from "./output.js";
@@ -58,6 +58,7 @@ const paletteSelectedSwatch = $("palette-selected-swatch");
 const pasteConfirmCancel = $("paste-confirm-cancel");
 const pasteConfirmCancelX = $("paste-confirm-cancel-x");
 const THEMES = new Set(["dark", "light"]);
+const EFFECTS = new Set(["none", "matrix", "scanlines", "glow", "pulse"]);
 const PALETTES = new Set(["cyan", "blue", "sky", "teal", "mint", "green", "lime", "amber", "orange", "rose", "red", "fuchsia", "violet", "indigo", "slate", "stone"]);
 const FONT_SIZES = new Set(["small", "normal", "large", "xlarge"]);
 const PREF_KEYS = {
@@ -156,9 +157,6 @@ export function initPreferences() {
   pasteConfirmDialog?.addEventListener("click", (e) => {
     if (e.target === pasteConfirmDialog) closePasteConfirmDialog();
   });
-  const syncMotion = () => applyTerminalEffect(currentPreferences().effect);
-  if (reducedMotionMedia?.addEventListener) reducedMotionMedia.addEventListener("change", syncMotion);
-  else if (reducedMotionMedia?.addListener) reducedMotionMedia.addListener(syncMotion);
   preferencesOpen?.addEventListener("click", openPreferences);
   preferencesClose?.addEventListener("click", closePreferences);
   preferencesDialog?.addEventListener("click", (e) => {

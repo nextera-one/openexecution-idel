@@ -6,6 +6,7 @@
 j-page,
 .pane-slot,
 .command-box,
+.panel-slot,
 .review-parts,
 .approval-parts {
   display: contents;
@@ -31,10 +32,54 @@ j-page,
   opacity: 0.5;
 }
 
-/* Fields are drawn by the native control inside. */
+/* Fields are drawn by the native control inside. Its own label is for screen readers. */
 .j-field,
 .j-field__control {
   display: contents;
+}
+
+.j-field__label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* A panel is a cover over the whole page, with today's dialog box in the middle. */
+.panel-cover,
+.menu-cover {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+}
+
+.panel-cover {
+  display: grid;
+  place-items: center;
+  background: var(--overlay-bg);
+  backdrop-filter: blur(3px);
+}
+
+/* The browser gives these to its own dialog element. */
+.panel-cover > j-dialog-panel {
+  display: block;
+  max-width: calc(100vw - 1rem);
+  max-height: calc(100dvh - 1rem);
+}
+
+.menu-cover > j-dialog-panel {
+  display: block;
+}
+
+.switch-slot {
+  display: inline-flex;
+}
+
+.palette-item > span,
+.search-result-snippet > span {
+  width: 100%;
 }
 
 /* Templates have line breaks between elements; only text keeps its own. */

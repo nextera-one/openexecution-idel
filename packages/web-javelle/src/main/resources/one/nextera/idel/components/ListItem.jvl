@@ -1,0 +1,4 @@
+<template>
+  <span v-if="item.task" class="md-task" role="img" :aria-label="item.checked ? 'Done' : 'To do'">{{ item.checked ? '☑' : '☐' }}</span>
+  <j-component src="one/nextera/idel/components/Spans.jvl" :spans="item.spans"></j-component>
+</template>

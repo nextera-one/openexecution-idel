@@ -68,6 +68,11 @@ export function isEditorCommand(value) {
   return parsed.command === "open.editor" || parsed.command === "edit.file";
 }
 
+/** Saved workflows are kept by the page, not by the server. */
+export function isWorkflowCommand(value) {
+  return ["save.workflow", "list.workflows", "run.workflow", "remove.workflow", "open.workflows"].includes(parseIdelLine(value).command);
+}
+
 export function isAskAiCommand(value) {
   return parseIdelLine(value).command === "ask.ai";
 }
@@ -320,4 +325,11 @@ export function multilineCommands(value) {
     .split(/\r?\n/)
     .map((lineText) => lineText.trim())
     .filter(Boolean);
+}
+
+/** The platform command that a plan runs, as one line. */
+export function planLine(plan) {
+  if (!plan) return "";
+  if (plan.command === "@node") return plan.describe || "";
+  return [plan.command, ...(plan.argv ?? [])].join(" ");
 }

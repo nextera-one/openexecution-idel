@@ -1,32 +1,41 @@
 <template>
   <j-page data-jv-component="terminal-page">
-    <header class="term-bar">
-      <a href="/" class="brand small">OpenExecution<span class="brand-dot">·</span>IDEL</a>
-      <span id="status" :class="'term-status ' + (session.online ? 'online' : 'offline')" :title="session.server">{{ session.status }}</span>
-      <span class="term-modes">
-        <j-button id="mode-idel" :class="session.mode == 'idel' ? 'mode-btn active' : 'mode-btn'" title="Type IDEL commands" data-jvl-on-click="setMode('idel')">IDEL</j-button>
-        <j-button id="mode-ask" :class="session.mode == 'ask' ? 'mode-btn active' : 'mode-btn'" title="Ask AI in natural language" data-jvl-on-click="setMode('ask')">Ask AI</j-button>
-      </span>
-    </header>
+    <j-component src="one/nextera/idel/components/Header.jvl"></j-component>
 
     <main class="term-main">
       <div class="workspace-tabs">
         <div id="tabs" class="workspace-tab-list" role="tablist" aria-label="Workspace tabs">
           <div v-for="tab in session.tabs" :key="tab.id" :id="tab.id" role="tab" :class="tabClass(tab)" :title="tab.title" :aria-selected="tab.id == session.tabId ? 'true' : 'false'" :aria-controls="tab.id + '-panel'" :tabindex="tab.id == session.tabId ? 0 : -1" data-jvl-on-click="show(tab)" data-jvl-on-keydown="tabKey(tab, $event)">
             <span class="tab-label">{{ tab.title }}</span>
+            <span v-if="tab.type == 'native'" :class="'tab-status ' + tab.state" :title="tab.state == 'disconnected' ? 'offline' : tab.state"></span>
             <j-button v-if="canClose(tab)" class="tab-close" :aria-label="'Close ' + tab.title" data-jvl-on-click.stop="close(tab)">x</j-button>
           </div>
         </div>
         <j-button id="new-terminal" class="tab-new" title="New terminal" aria-label="New IDEL terminal" data-jvl-on-click="addTerminal">+</j-button>
+        <j-button id="new-native-terminal" class="tab-new native-new" :title="session.nativeAvailable ? 'New native shell' : 'Native shell tabs are disabled on this server.'" aria-label="New native shell" :disabled="!session.nativeAvailable" data-jvl-on-click="addShell">sh</j-button>
       </div>
       <div v-for="tab in session.tabs" :key="tab.id" class="pane-slot">
-        <j-component src="one/nextera/idel/components/TerminalPane.jvl" :tab="tab" :active="tab.id == session.tabId"></j-component>
+        <div v-if="tab.type == 'terminal'" class="pane-slot"><j-component src="one/nextera/idel/components/TerminalPane.jvl" :tab="tab" :active="tab.id == session.tabId"></j-component></div>
       </div>
       <div class="sr-only" id="terminal-announcer" role="status" aria-live="polite">{{ announced }}</div>
       <j-component src="one/nextera/idel/components/CommandBox.jvl"></j-component>
     </main>
 
     <j-component src="one/nextera/idel/components/AuditTrail.jvl"></j-component>
+    <j-component src="one/nextera/idel/components/AskAi.jvl"></j-component>
+
+    <j-component src="one/nextera/idel/panels/HeaderMenus.jvl"></j-component>
+    <j-component src="one/nextera/idel/panels/Connect.jvl"></j-component>
+    <j-component src="one/nextera/idel/panels/Search.jvl"></j-component>
+    <j-component src="one/nextera/idel/panels/Palette.jvl"></j-component>
+    <j-component src="one/nextera/idel/panels/Workflows.jvl"></j-component>
+    <j-component src="one/nextera/idel/panels/Dictionary.jvl"></j-component>
+    <j-component src="one/nextera/idel/panels/Knowledge.jvl"></j-component>
+    <j-component src="one/nextera/idel/panels/PolicyStudio.jvl"></j-component>
+    <j-component src="one/nextera/idel/panels/Setup.jvl"></j-component>
+    <j-component src="one/nextera/idel/panels/AiSetup.jvl"></j-component>
+    <j-component src="one/nextera/idel/panels/Preferences.jvl"></j-component>
+    <j-component src="one/nextera/idel/panels/AskContext.jvl"></j-component>
   </j-page>
 </template>
 
@@ -34,8 +43,9 @@
 import io.javelle.plugins.nativebridge.Json;
 import one.nextera.idel.components.npm.page.PageApi;
 import one.nextera.idel.components.npm.server.ServerApi;
+import one.nextera.idel.components.npm.text.TextApi;
 
-/** The frame around the parts: server status, modes, and the workspace tabs. */
+/** The frame around the parts: the workspace tabs, the mode, and what the server says about itself. */
 @Component("terminal-page")
 public final class TerminalPage {
   @State private String announced = "";
@@ -47,43 +57,61 @@ public final class TerminalPage {
   @OnMounted
   public void begin() {
     Composables.useEventBus("idel.announce").on(event -> { announced = event.text; });
+    Composables.useEventBus("idel.health").on(event -> { refreshHealth(); });
+    Composables.useEventBus("idel.mode").on(event -> { setMode(event.mode); });
+    Composables.useEventBus("idel.focus").on(event -> { focusTab(); });
+    Composables.useEventBus("idel.show").on(event -> { show(event.tab); });
+    Composables.useEventBus("idel.tab").on(event -> {
+      if (event.type == "terminal") { addTerminal(); } else { addShell(); }
+    });
     refreshHealth();
-    PageApi.focus("input");
+    focusTab();
   }
 
   public void refreshHealth() {
     ServerApi.call("GET", "/api/health", null, (status, health) -> {
       Json next = session();
+      String remote = ServerApi.current().base;
+      next.server = remote == "" ? Location.origin() : remote;
       next.online = status == 200 && health.ok == true;
       if (next.online) {
-        next.status = "● online · idel " + health.version;
-        next.server = Location.origin();
-        next.platform = health.platform;
+        next.status = (remote == "" ? "● online" : "● connected") + " · idel " + health.version;
+        next.platform = health.platform ? health.platform : "";
         next.nativeAvailable = health.nativeAvailable != false;
+        next.nativeFailures = health.nativeAudit == null || health.nativeAudit.failures == null ? 0 : health.nativeAudit.failures;
         next.aiAvailable = health.agentAvailable != false;
-        next.aiProvider = health.agentProvider == null ? "" : health.agentProvider;
-        next.aiProviders = health.agentProviders == null ? [] : health.agentProviders;
+        next.aiProviders = TextApi.knownProviders(health.agentProviders);
+        next.aiProvider = TextApi.pickProvider(next.aiProviders, LocalStorage.get("idel.ai.provider", ""), health.agentProvider);
       } else {
-        next.status = "○ offline: start `idel serve`";
-        next.server = health.error == null ? "HTTP " + status : health.error;
+        next.status = remote == "" ? "○ offline: start `idel serve`" : "○ remote offline · " + remote;
         next.nativeAvailable = false;
         next.aiAvailable = false;
       }
       if (!next.aiAvailable) { next.mode = "idel"; }
       Stores.use("session").set(next);
+      Composables.useEventBus("idel.healthy").emit({});
     });
   }
 
   public void setMode(String mode) {
+    if (mode == "ask" && !session().aiAvailable) {
+      Composables.useEventBus("idel.open").emit({ "panel": "ai-setup", "thenAsk": true });
+      return;
+    }
     Json next = session();
-    next.mode = mode == "ask" && !next.aiAvailable ? "idel" : mode;
+    next.mode = mode;
     next.tabId = next.terminalId;
     Stores.use("session").set(next);
-    PageApi.focus("input");
+    focusTab();
+  }
+
+  /** Puts the cursor where typing goes in the tab that is shown. */
+  public void focusTab() {
+    if (session().tabId == session().terminalId) { PageApi.focus("input"); }
   }
 
   @Computed private String tabClass(Json tab) {
-    return "workspace-tab" + (tab.id == session().tabId ? " active" : "") + (tab.dirty == true ? " dirty" : "") + (tab.type == "native" ? " native-tab" : "");
+    return "workspace-tab" + (tab.id == session().tabId ? " active" : "") + (tab.dirty == true ? " dirty" : "") + (tab.type == "native" ? " native-tab state-" + tab.state : "");
   }
 
   /** One IDEL terminal always stays. */
@@ -104,12 +132,14 @@ public final class TerminalPage {
     show(tab);
   }
 
+  public void addShell() { }
+
   public void show(Json tab) {
     Json next = session();
     next.tabId = tab.id;
     if (tab.type == "terminal") { next.terminalId = tab.id; }
     Stores.use("session").set(next);
-    PageApi.focus("input");
+    focusTab();
   }
 
   public void close(Json tab) {
@@ -132,7 +162,7 @@ public final class TerminalPage {
       if (neighbour.type == "terminal") { next.terminalId = next.tabId; }
     }
     Stores.use("session").set(next);
-    PageApi.focus("input");
+    focusTab();
   }
 
   public void tabKey(Json tab, Object event) {

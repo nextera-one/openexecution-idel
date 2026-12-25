@@ -3,10 +3,10 @@
 import { postSse } from "./api.js";
 import { refreshLogs } from "./audit-log.js";
 import { clearTerminalLines } from "./clear.js";
-import { isLocalClearCommand, multilineCommands } from "../text/command-line.js";
+import { isLocalClearCommand, isWorkflowCommand, multilineCommands } from "../text/command-line.js";
 import { outcomeSucceeded, renderCommandApprovalPrompt, renderOutcome } from "./outcome.js";
 import { line, markdownLine } from "./output.js";
-import { handleWorkflowCommand, isWorkflowCommand } from "./workflows.js";
+import { handleWorkflowCommand } from "./workflows.js";
 
 export async function runIdel(command) {
   line("idel> " + command, "cmd");

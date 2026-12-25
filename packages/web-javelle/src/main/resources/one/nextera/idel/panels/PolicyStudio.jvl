@@ -1,0 +1,95 @@
+<template>
+  <div data-jv-component="policy-studio" class="panel-slot">
+    <j-dialog v-if="open" id="policy-dialog" class="panel-cover" role="dialog" aria-modal="true" aria-labelledby="policy-title" data-jvl-on-dismiss="close">
+      <j-dialog-panel class="connect-dialog">
+        <div class="connect-panel policy-panel">
+          <div class="preferences-head">
+            <div>
+              <h2 id="policy-title">Policy Studio</h2>
+              <p>Simulate a command without executing or logging it</p>
+            </div>
+            <j-button class="icon-btn" aria-label="Close Policy Studio" data-jvl-on-click="close">x</j-button>
+          </div>
+          <div class="connect-body">
+            <div class="connect-field">
+              <span>Command to evaluate</span>
+              <j-input id="policy-command" aria-label="Command to evaluate" spellcheck="false" autocomplete="off" placeholder="remove.folder name=dist recursive=true" v-model="command" data-jvl-on-keydown="key($event)"></j-input>
+            </div>
+            <div class="connect-actions">
+              <j-button class="mode-btn active" id="policy-evaluate" :disabled="busy" data-jvl-on-click="evaluate">Evaluate</j-button>
+            </div>
+            <div class="policy-result" id="policy-result" role="status" aria-live="polite">
+              <span v-if="preview == null">{{ note }}</span>
+              <div v-if="preview != null" class="policy-result-head">
+                <span :class="'execution-badge risk-' + preview.risk.level">{{ preview.risk.level }}</span>
+                <span class="execution-badge review-decision">{{ preview.decision.action.replaceAll('_', ' ') }}</span>
+                <span>{{ preview.decision.reason ? preview.decision.reason : 'No policy reason provided.' }}</span>
+              </div>
+              <code v-if="translated != ''" data-jv-text="translated"></code>
+              <ul v-if="findings.size() > 0">
+                <li v-for="finding in findings">[{{ finding.level }}] {{ finding.code }}: {{ finding.message }}</li>
+              </ul>
+            </div>
+          </div>
+        </div>
+      </j-dialog-panel>
+    </j-dialog>
+  </div>
+</template>
+
+<code lang="java">
+import io.javelle.plugins.nativebridge.Json;
+import one.nextera.idel.components.npm.page.PageApi;
+import one.nextera.idel.components.npm.server.ServerApi;
+import one.nextera.idel.components.npm.text.TextApi;
+
+/** What the policy would decide, without running anything. */
+@Component("policy-studio")
+public final class PolicyStudio {
+  @State private boolean open = false;
+  @State private boolean busy = false;
+  @State private String command = "";
+  @State private String note = "Enter a command to inspect its adapter translation, risk findings, and matched policy action.";
+  @State private Json preview = null;
+
+  @OnMounted
+  public void begin() {
+    Composables.useEventBus("idel.open").on(event -> {
+      if (event.panel == "policy") {
+        if (command.trim() == "") { command = PageApi.text("input").trim(); }
+        if (command == "") { command = "remove.folder name=dist recursive=true"; }
+        open = true;
+        PageApi.select("policy-command");
+      }
+    });
+  }
+
+  public void close() {
+    open = false;
+    Composables.useEventBus("idel.focus").emit({});
+  }
+
+  public void key(Object event) {
+    if (event.key == "Enter") {
+      PageApi.hold(event);
+      evaluate();
+    }
+  }
+
+  public void evaluate() {
+    if (command.trim() == "" || busy) { return; }
+    busy = true;
+    preview = null;
+    note = "Evaluating without execution…";
+    ServerApi.call("POST", "/api/preview", { "command": command.trim() }, (status, found) -> {
+      busy = false;
+      if (status == 200) { preview = found; }
+      else { note = "Evaluation failed: " + (found.error ? found.error : "HTTP " + status); }
+    });
+  }
+
+  @Computed private String translated() { return preview == null ? "" : TextApi.planLine(preview.plan); }
+
+  @Computed private List<Json> findings() { return preview == null || preview.risk.findings == null ? [] : preview.risk.findings; }
+}
+</code>

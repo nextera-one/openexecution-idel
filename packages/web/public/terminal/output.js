@@ -99,7 +99,7 @@ function shouldAddLineActions(cls, text) {
   return ["cmd", "ask", "text", "err", "ok"].some((name) => classes.has(name));
 }
 
-export function commandFromLineText(text) {
+function commandFromLineText(text) {
   const value = String(text ?? "").trim();
   if (value.startsWith("idel> ")) return value.slice("idel> ".length).trim();
   if (value.startsWith("batch ") && value.includes("> ")) return value.slice(value.indexOf("> ") + 2).trim();

@@ -1126,8 +1126,7 @@ h1 {
   font-family: var(--mono);
   font-size: 0.78rem;
 }
-.tab-new:disabled,
-.tab-new[aria-disabled="true"] {
+.tab-new:is(:disabled, [aria-disabled="true"]) {
   cursor: not-allowed;
   opacity: 0.48;
 }
@@ -1234,8 +1233,8 @@ h1 {
 .welcome-steps { display: flex; flex-wrap: wrap; gap: 0.5rem; margin: 1rem 0; color: var(--fg-dim); font-size: 0.76rem; }
 .welcome-steps span { padding: 0.3rem 0.5rem; border: 1px solid var(--border); border-radius: 999px; }
 .welcome-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; }
-.welcome-actions button { min-height: 2.2rem; padding-inline: 0.7rem; border: 1px solid var(--border); border-radius: 7px; background: var(--button-bg); color: var(--fg); cursor: pointer; }
-.welcome-actions button:first-child { border-color: var(--accent); color: var(--accent); }
+.welcome-actions :is(button, j-button) { min-height: 2.2rem; padding-inline: 0.7rem; border: 1px solid var(--border); border-radius: 7px; background: var(--button-bg); color: var(--fg); cursor: pointer; }
+.welcome-actions :is(button, j-button):first-child { border-color: var(--accent); color: var(--accent); }
 
 .policy-panel { width: min(42rem, calc(100vw - 2rem)); }
 .policy-result { display: grid; gap: 0.45rem; min-height: 5rem; padding: 0.75rem; border: 1px solid var(--border); border-radius: 8px; background: var(--code-bg); color: var(--fg-dim); overflow-wrap: anywhere; }
@@ -1255,7 +1254,7 @@ h1 {
   border: 0;
 }
 
-:where(button, [role="tab"], input, textarea, a):focus-visible {
+:where(button, j-button, [role="tab"], input, textarea, a):focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
@@ -1695,7 +1694,7 @@ h1 {
   background: var(--panel);
   color: var(--fg-dim);
 }
-.appr-btn:disabled {
+.appr-btn:is(:disabled, [aria-disabled="true"]) {
   cursor: default;
 }
 
@@ -1770,12 +1769,12 @@ h1 {
   font-size: 0.78rem;
   cursor: pointer;
 }
-.editor-btn:hover:not(:disabled),
+.editor-btn:hover:not(:disabled, [aria-disabled="true"]),
 .editor-btn.active {
   border-color: var(--accent);
   color: var(--accent);
 }
-.editor-btn:disabled {
+.editor-btn:is(:disabled, [aria-disabled="true"]) {
   opacity: 0.55;
   cursor: default;
 }
@@ -2149,7 +2148,7 @@ body.logs-hidden .term-side {
   text-transform: uppercase;
   letter-spacing: 1px;
 }
-.side-head button {
+.side-head :is(button, j-button) {
   background: none;
   border: none;
   color: var(--fg-dim);
@@ -2473,7 +2472,7 @@ body.logs-hidden .term-side {
   padding: 0;
   text-align: left;
 }
-.search-result-snippet:disabled {
+.search-result-snippet:is(:disabled, [aria-disabled="true"]) {
   cursor: default;
 }
 .search-result-snippet mark {
@@ -2783,7 +2782,7 @@ body.logs-hidden .term-side {
   border-color: color-mix(in srgb, var(--red) 55%, var(--border));
   color: var(--red);
 }
-.page-reload-confirm:hover:not(:disabled) {
+.page-reload-confirm:hover:not(:disabled, [aria-disabled="true"]) {
   border-color: var(--red);
   background: color-mix(in srgb, var(--red) 10%, var(--panel));
   color: var(--red);
@@ -2826,7 +2825,7 @@ body.logs-hidden .term-side {
   border-color: color-mix(in srgb, var(--yellow) 55%, var(--border));
   color: var(--yellow);
 }
-.paste-confirm-run:hover:not(:disabled) {
+.paste-confirm-run:hover:not(:disabled, [aria-disabled="true"]) {
   border-color: var(--yellow);
   background: color-mix(in srgb, var(--yellow) 10%, var(--panel));
   color: var(--yellow);
@@ -2869,11 +2868,13 @@ body.logs-hidden .term-side {
     transform 0.16s ease,
     background 0.16s ease;
 }
-.switch input:checked + span {
+.switch input:checked + span,
+.switch[aria-checked="true"] span {
   border-color: transparent;
   background: linear-gradient(120deg, var(--accent), var(--accent-2));
 }
-.switch input:checked + span::after {
+.switch input:checked + span::after,
+.switch[aria-checked="true"] span::after {
   background: var(--control-active-fg);
   transform: translate(1.05rem, -50%);
 }

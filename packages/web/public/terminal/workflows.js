@@ -1,12 +1,14 @@
 // Saved workflows.
 
 import { clearTerminalLines } from "./clear.js";
-import { isSingleLocalClearCommand, multilineCommands, parseIdelLine } from "../text/command-line.js";
+import { isSingleLocalClearCommand, isWorkflowCommand, multilineCommands, parseIdelLine } from "../text/command-line.js";
+import { readWorkflows as readSavedWorkflows, withWorkflow, withoutWorkflow } from "../text/workflows.js";
 import { $, input, workflowCommand, workflowName } from "./dom.js";
 import { focusActiveInput, resizeCommandInput } from "./input.js";
 import { line } from "./output.js";
 import { closeCommandPalette, renderCommandPalette } from "./palette.js";
 import { runIdel, runMultilineBatch } from "./run.js";
+import { storageGet } from "./storage.js";
 import { activeTerminalTab, switchTab } from "./tabs.js";
 
 const workflowDialog = $("workflow-dialog");
@@ -59,20 +61,7 @@ function closeWorkflowDialog() {
 }
 
 export function readWorkflows() {
-  try {
-    const parsed = JSON.parse(localStorage.getItem(WORKFLOW_KEY) || "[]");
-    if (!Array.isArray(parsed)) return [];
-    return parsed
-      .filter((item) => item && typeof item.name === "string" && typeof item.command === "string")
-      .map((item) => ({
-        name: item.name,
-        command: item.command,
-        createdAt: item.createdAt || new Date().toISOString(),
-      }))
-      .sort((a, b) => a.name.localeCompare(b.name));
-  } catch {
-    return [];
-  }
+  return readSavedWorkflows(storageGet(WORKFLOW_KEY));
 }
 
 function writeWorkflows(workflows) {
@@ -84,13 +73,11 @@ function writeWorkflows(workflows) {
 }
 
 function saveWorkflow(workflow) {
-  const workflows = readWorkflows().filter((item) => item.name !== workflow.name);
-  workflows.push({ ...workflow, createdAt: new Date().toISOString() });
-  writeWorkflows(workflows);
+  writeWorkflows(withWorkflow(readWorkflows(), workflow.name, workflow.command));
 }
 
 function deleteWorkflow(name) {
-  writeWorkflows(readWorkflows().filter((workflow) => workflow.name !== name));
+  writeWorkflows(withoutWorkflow(readWorkflows(), name));
   renderWorkflowList();
   renderCommandPalette();
 }
@@ -142,10 +129,6 @@ export function workflowButton(label, onClick) {
 
 function workflowByName(name) {
   return readWorkflows().find((workflow) => workflow.name === name);
-}
-
-export function isWorkflowCommand(command) {
-  return new Set(["save.workflow", "list.workflows", "run.workflow", "remove.workflow", "open.workflows"]).has(parseIdelLine(command).command);
 }
 
 export async function handleWorkflowCommand(command) {

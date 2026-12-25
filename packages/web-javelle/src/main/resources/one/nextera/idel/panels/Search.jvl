@@ -1,0 +1,129 @@
+<template>
+  <div data-jv-component="search" class="panel-slot">
+    <j-dialog v-if="open" id="search-dialog" class="panel-cover" role="dialog" aria-modal="true" aria-labelledby="search-title" data-jvl-on-dismiss="close">
+      <j-dialog-panel class="search-dialog">
+        <div class="search-panel">
+          <div class="preferences-head">
+            <div>
+              <h2 id="search-title">Search</h2>
+              <p>Terminal history</p>
+            </div>
+            <j-button class="icon-btn" title="Close" aria-label="Close search" data-jvl-on-click="close">x</j-button>
+          </div>
+          <div class="search-bar">
+            <j-input id="search-input" type="search" autocomplete="off" spellcheck="false" aria-label="Search terminal history" placeholder="Search prompts, answers, commands, replies" v-model="query" data-jvl-on-keydown="key($event)"></j-input>
+            <span class="search-options" role="group" aria-label="Search options">
+              <j-button id="search-case" :class="matchCase ? 'theme-btn active' : 'theme-btn'" title="Match case" :aria-pressed="matchCase ? 'true' : 'false'" data-jvl-on-click="flipCase">Aa</j-button>
+              <j-button id="search-regex" :class="regex ? 'theme-btn active' : 'theme-btn'" title="Use regular expression" :aria-pressed="regex ? 'true' : 'false'" data-jvl-on-click="flipRegex">.*</j-button>
+            </span>
+          </div>
+          <div class="search-scopes" role="group" aria-label="Search scope">
+            <j-button v-for="choice in scopes" :key="choice.id" :class="choice.id == scope ? 'theme-btn active' : 'theme-btn'" :aria-pressed="choice.id == scope ? 'true' : 'false'" data-jvl-on-click="within(choice.id)">{{ choice.name }}</j-button>
+          </div>
+          <div class="search-meta"><span id="search-count">{{ found.total }} {{ found.total == 1 ? 'result' : 'results' }}</span></div>
+          <div class="search-results" id="search-results">
+            <article v-for="result in found.results" :class="'search-result search-result-' + result.source">
+              <div class="search-result-head"><span>{{ result.title }}</span><small>{{ result.detail }}</small></div>
+              <j-button class="search-result-snippet" :disabled="result.tab == null" data-jvl-on-click="go(result)"><span v-for="piece in result.pieces"><mark v-if="piece.hit">{{ piece.text }}</mark><span v-else>{{ piece.text }}</span></span></j-button>
+              <div class="search-result-actions">
+                <j-button v-if="result.tab != null" class="editor-btn" data-jvl-on-click="go(result)">Go</j-button>
+                <j-button class="editor-btn" data-jvl-on-click="copy(result)">{{ copied == result.text ? 'Copied' : 'Copy' }}</j-button>
+              </div>
+            </article>
+          </div>
+          <div v-if="found.error != ''" class="search-empty" id="search-empty">{{ found.error }}</div>
+        </div>
+      </j-dialog-panel>
+    </j-dialog>
+  </div>
+</template>
+
+<code lang="java">
+import io.javelle.plugins.nativebridge.Json;
+import one.nextera.idel.components.npm.page.PageApi;
+import one.nextera.idel.components.npm.text.TextApi;
+
+/** Search across the terminals and the saved Ask AI turns. */
+@Component("search")
+public final class Search {
+  @State private boolean open = false;
+  @State private String query = "";
+  @State private String scope = "all";
+  @State private boolean matchCase = false;
+  @State private boolean regex = false;
+  @State private String copied = "";
+  /** What there is to search, gathered when the panel opens. */
+  @State private List<Json> records = [];
+  @State private List<Json> scopes = [
+    { "id": "all", "name": "All" }, { "id": "ai-prompt", "name": "AI prompts" }, { "id": "ai-answer", "name": "AI answers" },
+    { "id": "idel-command", "name": "IDEL commands" }, { "id": "idel-reply", "name": "IDEL replies" }
+  ];
+
+  @OnMounted
+  public void begin() {
+    Composables.useEventBus("idel.open").on(event -> {
+      if (event.panel == "search") { show(); }
+    });
+    PageApi.onKey(event -> {
+      if ((event.ctrlKey || event.metaKey) && event.shiftKey && event.key.toLowerCase() == "f") {
+        PageApi.hold(event);
+        show();
+      }
+    });
+  }
+
+  public void show() {
+    Json gathered = { "records": [] };
+    Composables.useEventBus("idel.collect").emit(gathered);
+    List<Json> everything = gathered.records;
+    for (Json turn : TextApi.turnRecords(Stores.use("settings").get().get("ask.transcript"))) { everything.add(turn); }
+    records = everything;
+    open = true;
+    PageApi.select("search-input");
+  }
+
+  public void close() {
+    open = false;
+    Composables.useEventBus("idel.focus").emit({});
+  }
+
+  @Computed private Json found() {
+    List<Json> within = [];
+    for (Json entry : records) {
+      if (scope == "all" || entry.source == scope) { within.add(entry); }
+    }
+    return TextApi.searchRecords(within, query, { "matchCase": matchCase, "regex": regex });
+  }
+
+  public void flipCase() { matchCase = !matchCase; }
+
+  public void flipRegex() { regex = !regex; }
+
+  public void within(String id) { scope = id; }
+
+  /** Enter goes to the first result that is still on screen. */
+  public void key(Object event) {
+    if (event.key != "Enter") { return; }
+    PageApi.hold(event);
+    for (Json result : found().results) {
+      if (result.tab != null) {
+        go(result);
+        return;
+      }
+    }
+  }
+
+  public void go(Json result) {
+    if (result.tab == null) { return; }
+    open = false;
+    Composables.useEventBus("idel.show-row").emit({ "tab": result.tab, "row": result.row });
+  }
+
+  public void copy(Json result) {
+    PageApi.copy(result.text, done -> {
+      copied = done ? result.text : "";
+      Timers.setTimeout(() -> { copied = ""; }, 1100);
+    });
+  }
+}
+</code>

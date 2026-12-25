@@ -1,0 +1,92 @@
+<template>
+  <div data-jv-component="setup" class="panel-slot">
+    <j-dialog v-if="open" id="setup-check-dialog" class="panel-cover" role="dialog" aria-modal="true" aria-labelledby="setup-check-title" data-jvl-on-dismiss="close">
+      <j-dialog-panel class="setup-check-dialog">
+        <div class="setup-check-panel">
+          <div class="preferences-head">
+            <div>
+              <h2 id="setup-check-title">Setup Checklist</h2>
+              <p>Local readiness for a complete IDEL workspace</p>
+            </div>
+            <j-button class="icon-btn" title="Close" aria-label="Close setup checklist" data-jvl-on-click="close">x</j-button>
+          </div>
+          <div class="setup-checks" id="setup-checks">
+            <article v-for="check in checks" :key="check.title" :class="'setup-check ' + check.state">
+              <div class="setup-check-title"><span>{{ check.title }}</span><span class="setup-check-state">{{ check.state }}</span></div>
+              <div class="setup-check-detail">{{ check.detail }}</div>
+            </article>
+          </div>
+          <div class="setup-actions">
+            <j-button class="editor-btn" id="setup-open-dictionary" data-jvl-on-click="go('dictionary')">Dictionary</j-button>
+            <j-button class="editor-btn" id="setup-open-workflows" data-jvl-on-click="go('workflows')">Workflows</j-button>
+            <j-button class="editor-btn" id="setup-open-ai" data-jvl-on-click="go('ai-setup')">AI Setup</j-button>
+            <j-button class="editor-btn" id="setup-dismiss" data-jvl-on-click="done">Done</j-button>
+          </div>
+        </div>
+      </j-dialog-panel>
+    </j-dialog>
+  </div>
+</template>
+
+<code lang="java">
+import io.javelle.plugins.nativebridge.Json;
+import one.nextera.idel.components.npm.text.TextApi;
+
+/** What works in this workspace and what still needs setting up. Opens by itself until "Done" is chosen. */
+@Component("setup")
+public final class Setup {
+  @State private boolean open = false;
+
+  @OnMounted
+  public void begin() {
+    Composables.useEventBus("idel.open").on(event -> {
+      if (event.panel == "setup") {
+        open = true;
+        Composables.useEventBus("idel.registry").emit({});
+      }
+    });
+    if (LocalStorage.get("idel.setup.dismissed", "") == "") {
+      Timers.setTimeout(() -> { Composables.useEventBus("idel.open").emit({ "panel": "setup" }); }, 450);
+    }
+  }
+
+  public void close() {
+    open = false;
+    Composables.useEventBus("idel.focus").emit({});
+  }
+
+  public void done() {
+    LocalStorage.set("idel.setup.dismissed", "true");
+    close();
+  }
+
+  public void go(String panel) {
+    close();
+    Composables.useEventBus("idel.open").emit({ "panel": panel });
+  }
+
+  @Computed private Json check(String title, boolean good, String otherwise, String detail) {
+    return { "title": title, "state": good ? "ok" : otherwise, "detail": detail };
+  }
+
+  @Computed private List<Json> checks() {
+    Json now = Stores.use("session").get();
+    List<Json> entries = Stores.use("registry").get().entries;
+    int workflows = TextApi.readWorkflows(LocalStorage.get("idel.workflows", "")).size();
+    boolean packages = false;
+    for (Json entry : entries) {
+      if (entry.id.contains(".apt.") || entry.id.contains(".brew.") || entry.id.contains(".winget.")) { packages = true; }
+    }
+    return [
+      check("Server", now.online, "fail", now.online ? "Local runtime is reachable." : "Start idel serve or scripts/run-ui.sh."),
+      check("Operating system", now.platform != "", "fail", TextApi.platformLabel(now.platform)),
+      check("Registry", entries.size() > 0, "fail", entries.size() > 0 ? entries.size() + " commands loaded." : "Registry is not loaded yet."),
+      check("Package commands", packages, "fail", packages ? "Curated package-manager commands are available." : "Package-manager commands are not loaded."),
+      check("Native shell", now.nativeAvailable, "warn", now.nativeAvailable ? "Native shell tabs are available." : "Native shell tabs are disabled."),
+      check("AI provider (optional)", now.aiAvailable, "warn", now.aiAvailable ? "Ask AI is ready." : "IDEL commands work without AI. Configure a provider to use Ask AI."),
+      check("Native audit", now.nativeFailures == 0, "fail", now.nativeFailures > 0 ? now.nativeFailures + " native lifecycle event(s) could not be recorded. Restart after repairing audit storage." : "No native audit failures reported."),
+      check("Saved workflows", workflows > 0, "warn", workflows > 0 ? workflows + " workflow(s) saved." : "No workflows saved yet.")
+    ];
+  }
+}
+</code>

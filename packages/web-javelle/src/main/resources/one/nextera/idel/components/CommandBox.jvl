@@ -1,12 +1,14 @@
 <template>
   <div data-jv-component="command-box" class="command-box">
-    <div id="form" role="group" aria-label="Command" :class="session.batch ? 'term-input multiline' : 'term-input'" :hidden="hidden">
+    <div id="form" role="group" aria-label="Command" :class="'term-input' + (session.batch ? ' multiline' : '') + (session.aiBusy ? ' ai-working' : '')" :aria-busy="session.aiBusy ? 'true' : 'false'" :hidden="hidden">
       <span id="prompt" :class="session.mode == 'ask' ? 'term-prompt ask' : 'term-prompt'">{{ session.mode == 'ask' ? '?' : 'idel>' }}</span>
       <span class="input-field">
         <span class="input-ghost" aria-hidden="true"><span id="ghost-typed">{{ typed }}</span><span id="ghost-rest" data-jvl-on-mousedown="takeGhost($event)">{{ ghost }}</span></span>
-        <j-textarea id="input" rows="1" spellcheck="false" autocapitalize="off" autocomplete="off" aria-label="command input" :class="ghost == '' ? '' : 'has-ghost'" :placeholder="placeholder" :disabled="session.running" v-model="typed" data-jvl-on-input="edited" data-jvl-on-keydown="key($event)" data-jvl-on-keyup="drawGhost" data-jvl-on-click="drawGhost" data-jvl-on-focusin="drawGhost" data-jvl-on-focusout="drawGhost"></j-textarea>
+        <j-textarea id="input" rows="1" spellcheck="false" autocapitalize="off" autocomplete="off" aria-label="command input" :class="ghost == '' ? '' : 'has-ghost'" :placeholder="placeholder" :disabled="session.running || session.aiBusy" v-model="typed" data-jvl-on-input="edited" data-jvl-on-keydown="key($event)" data-jvl-on-keyup="drawGhost" data-jvl-on-click="drawGhost" data-jvl-on-focusin="drawGhost" data-jvl-on-focusout="drawGhost"></j-textarea>
       </span>
+      <span v-if="session.aiBusy" id="ai-input-progress" class="ai-input-progress" role="status" aria-live="polite"><span class="ai-input-spinner" aria-hidden="true"></span><span id="ai-input-progress-text">{{ session.aiText }}</span></span>
       <span id="risk-indicator" role="status" aria-live="polite" :class="'risk-indicator risk-indicator--' + risk.state" :title="risk.title" :aria-label="risk.title"><span class="risk-indicator-dot" aria-hidden="true"></span><span class="risk-indicator-label">{{ risk.label }}</span></span>
+      <j-button id="ask-next" class="input-toggle" title="Ask AI for the next command. Sends your last 20 commands without their output, and only types the answer." data-jvl-on-click="askNext">Next?</j-button>
       <j-button id="batch-toggle" :class="session.batch ? 'input-toggle active' : 'input-toggle'" :aria-pressed="session.batch ? 'true' : 'false'" title="Multiline batch input. Ctrl+B toggles; Ctrl+Enter runs." data-jvl-on-click="toggleBatch">Batch</j-button>
     </div>
     <ul id="completions" class="completions" :hidden="completions.size() == 0">
@@ -52,17 +54,25 @@ public final class CommandBox {
   }
 
   @Computed private String placeholder() {
-    if (session().mode == "ask") { return "describe what you want, or type idel> for command autocomplete"; }
-    if (session().batch) { return "one command per line   (Ctrl+Enter to run, Tab completes current line)"; }
-    return "verb.scope param=value   (Tab to complete, ↑/↓ history)";
+    boolean narrow = PageApi.isNarrow();
+    if (session().aiBusy) { return narrow ? "AI working..." : "AI is working; progress is shown beside the input"; }
+    if (session().mode == "ask") { return narrow ? "ask, or idel>" : "describe what you want, or type idel> for command autocomplete"; }
+    if (session().batch) { return narrow ? "batch lines (Ctrl+Enter)" : "one command per line   (Ctrl+Enter to run, Tab completes current line)"; }
+    return narrow ? "command (Tab, ↑/↓)" : "verb.scope param=value   (Tab to complete, ↑/↓ history)";
   }
 
   @OnMounted
   public void begin() {
     Composables.useEventBus("idel.type").on(event -> {
+      Json next = session();
+      next.tabId = next.terminalId;
+      Stores.use("session").set(next);
       setLine(event.text);
       PageApi.focus("input");
     });
+    Composables.useEventBus("idel.batch").on(event -> { toggleBatch(); });
+    // What comes next depends on what has just been recorded.
+    Composables.useEventBus("idel.logs").on(event -> { suggest(); });
   }
 
   // Editing
@@ -220,8 +230,15 @@ public final class CommandBox {
       risk = { "state": "empty", "label": "risk", "title": "Command risk preview" };
       return;
     }
-    if (TextApi.isSingleLocalClearCommand(command)) {
+    if (TextApi.isSingleLocalClearCommand(command) || TextApi.isWorkflowCommand(command)) {
       risk = { "state": "safe", "label": "local", "title": "Local terminal action. No runtime execution." };
+      return;
+    }
+    Json learning = TextApi.parseLearnCommand(command);
+    if (learning != null) {
+      risk = learning.write
+          ? { "state": "caution", "label": "write", "title": "Learning will write accepted command definitions to the custom registry." }
+          : { "state": "safe", "label": "learn", "title": "Learning previews command definitions without writing them." };
       return;
     }
     risk = { "state": "pending", "label": "check", "title": "Checking command risk..." };
@@ -263,7 +280,13 @@ public final class CommandBox {
 
   public void submit() {
     String text = typed.trim();
-    if (text == "" || session().running) { return; }
+    if (text == "" || session().running || session().aiBusy) { return; }
+    if (text == "?") {
+      setLine("");
+      Composables.useEventBus("idel.mode").emit({ "mode": "idel" });
+      askNext();
+      return;
+    }
     Json tab = activeTab();
     List<String> history = tab.history;
     history.add(text);
@@ -334,6 +357,39 @@ public final class CommandBox {
       else if (typed == "" && canSuggest()) { showNext(); }
     }
   }
+
+  /** Asks the AI provider what to run next. It gets the recent commands, not their output. */
+  public void askNext() {
+    if (session().aiBusy || !canSuggest()) { return; }
+    if (!session().aiAvailable) {
+      Composables.useEventBus("idel.open").emit({ "panel": "ai-setup" });
+      return;
+    }
+    closeList();
+    working("Asking for the next command");
+    Json request = { "line": typed };
+    if (session().aiProvider != "") { request.provider = session().aiProvider; }
+    ServerApi.call("POST", "/api/suggest/ai", request, (status, found) -> {
+      working("");
+      PageApi.focus("input");
+      List<String> commands = status == 200 && found.commands ? found.commands : [];
+      if (status != 200) { say("AI suggestion failed: " + (found.error ? found.error : "HTTP " + status), "err"); }
+      else if (commands.size() == 0) { say("AI has no suggestion for what comes next.", "muted"); }
+      else {
+        setLine(commands.get(0));
+        if (commands.size() > 1) { showList(commands, true); }
+      }
+    });
+  }
+
+  public void working(String text) {
+    Json next = session();
+    next.aiBusy = text != "";
+    next.aiText = text;
+    Stores.use("session").set(next);
+  }
+
+  public void say(String text, String cls) { Composables.useEventBus("idel.line").emit({ "text": text, "cls": cls }); }
 
   /** Tab on an empty line lists what usually comes next. */
   public void showNext() {

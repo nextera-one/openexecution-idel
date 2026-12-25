@@ -1,9 +1,10 @@
 // Policy Studio: what the policy would decide, without running anything.
 
+import { planLine } from "../text/command-line.js";
 import { apiFetch } from "./api.js";
 import { $, input } from "./dom.js";
 import { focusActiveInput } from "./input.js";
-import { reviewBadge, translateLine } from "./outcome.js";
+import { reviewBadge } from "./outcome.js";
 
 const policyOpen = $("policy-open");
 const policyDialog = $("policy-dialog");
@@ -82,7 +83,7 @@ function renderPolicySimulation(preview) {
   reason.textContent = preview.decision?.reason || "No policy reason provided.";
   head.appendChild(reason);
   policyResult.appendChild(head);
-  const translated = translateLine(preview);
+  const translated = planLine(preview.plan);
   if (translated) {
     const code = document.createElement("code");
     code.textContent = translated;

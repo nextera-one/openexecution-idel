@@ -1,5 +1,6 @@
 // The operating system the server runs on.
 
+import { platformLabel } from "../text/platform.js";
 import { renderDictionary } from "./dictionary.js";
 import { $, dictionaryDialog } from "./dom.js";
 import { renderKnowledgeBase } from "./knowledge.js";
@@ -20,22 +21,5 @@ export function setServerPlatform(platformName) {
 }
 
 export function serverPlatformLabel() {
-  switch (shared.serverPlatform) {
-    case "win32":
-      return "Windows / PowerShell";
-    case "darwin":
-      return "macOS / POSIX shell";
-    case "linux":
-      return "Linux / POSIX shell";
-    case "":
-      return "detected OS";
-    default:
-      return `${shared.serverPlatform} / POSIX shell`;
-  }
-}
-
-export function serverPlatformKind() {
-  if (shared.serverPlatform === "win32") return "windows";
-  if (shared.serverPlatform === "darwin") return "macos";
-  return "linux";
+  return platformLabel(shared.serverPlatform);
 }

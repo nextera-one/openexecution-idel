@@ -1,5 +1,41 @@
 // Searching past output. Nothing here touches the page.
 
+import { turnTime } from "./ask-context.js";
+import { isAskAiCommand } from "./command-line.js";
+
+/**
+ * The commands and replies among the rows { text, kind } of a terminal, as
+ * records { source, title, detail, text, row }. The kind is cmd for an echoed
+ * line, ask for a question, skip for a row that is no output, or anything else.
+ */
+export function terminalRecords(rows, tabTitle) {
+  const records = [];
+  let replies = false;
+  const add = (source, title, text, row) => records.push({ source, title, detail: `${tabTitle} · line ${row + 1}`, text, row });
+  rows.forEach(({ text: raw, kind }, row) => {
+    const text = raw.trim();
+    if (text === "" || kind === "skip") return;
+    if (kind === "ask") replies = false;
+    else if (kind === "cmd" && text.startsWith("?")) replies = false;
+    else if (kind === "cmd" || /^(?:nested\s+)?batch\s+\d+\/\d+>\s+\S/i.test(text)) {
+      add("idel-command", "IDEL command", text, row);
+      replies = !isAskAiCommand(text.slice(text.indexOf(">") + 1).trim());
+    } else if (replies) add("idel-reply", "IDEL reply", text, row);
+  });
+  return records;
+}
+
+/** Saved questions and answers as records, newest first. */
+export function turnRecords(turns) {
+  return turns.toReversed().flatMap((turn) => {
+    const detail = turnTime(turn) || "saved AI memory";
+    return [
+      { source: "ai-prompt", title: "AI prompt", detail, text: turn.question },
+      { source: "ai-answer", title: "AI answer", detail, text: turn.answer },
+    ].filter(({ text }) => text);
+  });
+}
+
 /**
  * Finds a text in records { text, … }. Answers { error, total, results }, where
  * each result is its record plus `pieces`: a shortened text, cut into

@@ -1,0 +1,160 @@
+<template>
+  <div data-jv-component="connect" class="panel-slot">
+    <j-dialog v-if="open" id="connect-dialog" class="panel-cover" role="dialog" aria-modal="true" aria-labelledby="connect-title" data-jvl-on-dismiss="close">
+      <j-dialog-panel class="connect-dialog">
+        <div class="connect-panel">
+          <div class="preferences-head">
+            <div>
+              <h2 id="connect-title">Connect</h2>
+              <p>IDEL server</p>
+            </div>
+            <j-button class="icon-btn" title="Close" aria-label="Close connect" data-jvl-on-click="close">x</j-button>
+          </div>
+          <div class="connect-body">
+            <div class="connect-field">
+              <span>Server URL</span>
+              <j-input id="connect-url" type="url" spellcheck="false" autocomplete="off" aria-label="Server URL" placeholder="http://127.0.0.1:8787" v-model="url"></j-input>
+            </div>
+            <div class="connect-field">
+              <span>Bearer token</span>
+              <j-input id="connect-token" type="password" spellcheck="false" autocomplete="off" aria-label="Bearer token" placeholder="IDEL_SERVER_AUTH_TOKEN" v-model="token"></j-input>
+              <small>Kept only in this page session. Required for remote or SSH-tunneled servers.</small>
+            </div>
+            <div class="connect-grid">
+              <div class="connect-field">
+                <span>Host</span>
+                <j-input id="connect-host" spellcheck="false" autocomplete="off" aria-label="Host" placeholder="server.example.com" v-model="host"></j-input>
+              </div>
+              <div class="connect-field">
+                <span>User</span>
+                <j-input id="connect-user" spellcheck="false" autocomplete="username" aria-label="User" placeholder="ubuntu" v-model="user"></j-input>
+              </div>
+              <div class="connect-field">
+                <span>Local port</span>
+                <j-input id="connect-local-port" type="number" min="1" max="65535" aria-label="Local port" v-model="localPort"></j-input>
+              </div>
+              <div class="connect-field">
+                <span>Remote port</span>
+                <j-input id="connect-remote-port" type="number" min="1" max="65535" aria-label="Remote port" v-model="remotePort"></j-input>
+              </div>
+            </div>
+            <div class="connect-field">
+              <span>SSH tunnel</span>
+              <output id="connect-ssh-command" class="connect-command">{{ tunnel }}</output>
+            </div>
+            <div class="connect-actions">
+              <j-button class="term-tool-btn" id="connect-copy-ssh" data-jvl-on-click="copyTunnel">Copy SSH</j-button>
+              <j-button class="term-tool-btn" id="connect-reset" data-jvl-on-click="useHome">Local</j-button>
+              <j-button class="mode-btn" id="connect-test" data-jvl-on-click="attempt(false)">Test</j-button>
+              <j-button class="mode-btn active" id="connect-apply" data-jvl-on-click="attempt(true)">Connect</j-button>
+            </div>
+            <div :class="'connect-status ' + noteClass" id="connect-status" role="status">{{ note }}</div>
+          </div>
+        </div>
+      </j-dialog-panel>
+    </j-dialog>
+  </div>
+</template>
+
+<code lang="java">
+import io.javelle.plugins.nativebridge.Json;
+import one.nextera.idel.components.npm.page.PageApi;
+import one.nextera.idel.components.npm.server.ServerApi;
+
+/** Working with another IDEL server. The token stays in this page and is never saved. */
+@Component("connect")
+public final class Connect {
+  @State private boolean open = false;
+  @State private String url = "";
+  @State private String token = "";
+  @State private String host = "";
+  @State private String user = "";
+  @State private String localPort = "8787";
+  @State private String remotePort = "7878";
+  @State private String note = "";
+  @State private String noteClass = "";
+
+  @OnMounted
+  public void begin() {
+    Composables.useEventBus("idel.open").on(event -> {
+      if (event.panel == "connect") {
+        Json current = ServerApi.current();
+        url = nameOf(current);
+        token = current.base ? current.token : "";
+        tell("Current: " + url, "");
+        open = true;
+        PageApi.focus("connect-url");
+      }
+    });
+  }
+
+  @Computed private String nameOf(Json server) { return server.base ? server.base : Location.origin(); }
+
+  public void close() {
+    open = false;
+    token = "";
+    Composables.useEventBus("idel.focus").emit({});
+  }
+
+  public void tell(String text, String cls) {
+    note = text;
+    noteClass = cls;
+  }
+
+  @Computed private String port(String given, String usual) {
+    return given.matches("[1-9][0-9]{0,4}") && Integer.parseInt(given) <= 65535 ? given : usual;
+  }
+
+  @Computed private String tunnel() {
+    return "ssh -L " + port(localPort, "8787") + ":127.0.0.1:" + port(remotePort, "7878") + " "
+        + (user.trim() == "" ? "" : user.trim() + "@") + (host.trim() == "" ? "host" : host.trim());
+  }
+
+  public void copyTunnel() {
+    PageApi.copy(tunnel(), done -> { tell(done ? "SSH command copied." : tunnel(), done ? "ok" : ""); });
+  }
+
+  /** Asks the server in the form whether it is there, and stays with it if wanted. */
+  public void attempt(boolean stay) {
+    String base = ServerApi.normalize(url);
+    if (base == null) {
+      tell("Invalid server URL.", "err");
+      return;
+    }
+    if (base == Location.origin()) { base = ""; }
+    Json before = ServerApi.current();
+    ServerApi.use(base, token.trim());
+    ServerApi.call("GET", "/api/health", null, (status, health) -> {
+      boolean good = status == 200 && health.ok == true;
+      if (!good || !stay) { ServerApi.use(before.base, before.token); }
+      if (!good) {
+        tell((stay ? "Connection failed: " : "Failed: ") + (health.error ? health.error : "HTTP " + status), "err");
+        return;
+      }
+      if (!stay) {
+        tell("OK: idel " + health.version + " · " + health.platform, "ok");
+        return;
+      }
+      settle();
+      Composables.useEventBus("idel.line").emit({ "text": "Connected IDEL terminal to " + nameOf(ServerApi.current()), "cls": "ok" });
+      close();
+    });
+  }
+
+  public void useHome() {
+    ServerApi.use("", "");
+    url = Location.origin();
+    token = "";
+    settle();
+    tell("Using local IDEL server.", "ok");
+  }
+
+  /** Remembers the server in use and lets every part read from it. */
+  public void settle() {
+    LocalStorage.set("idel.apiBase", ServerApi.current().base);
+    Composables.useEventBus("idel.health").emit({});
+    Composables.useEventBus("idel.registry").emit({ "again": true });
+    Composables.useEventBus("idel.logs").emit({});
+  }
+}
+</code>

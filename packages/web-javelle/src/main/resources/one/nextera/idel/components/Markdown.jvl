@@ -1,8 +1,14 @@
 <template>
   <div v-for="block in row.blocks" :class="block.quote > 0 ? 'md-block md-quote' : 'md-block'" :style="block.quote > 1 ? 'margin-left:' + (block.quote - 1) + 'rem' : ''">
-    <p v-if="block.kind == 'paragraph'"><j-include src="one/nextera/idel/components/Spans.jvl"></j-include></p>
-    <div v-if="block.kind == 'heading'" role="heading" :aria-level="block.level" :class="'md-heading md-h' + block.level"><j-include src="one/nextera/idel/components/Spans.jvl"></j-include></div>
+    <p v-if="block.kind == 'paragraph'"><j-component src="one/nextera/idel/components/Spans.jvl" :spans="block.spans"></j-component></p>
+    <div v-if="block.kind == 'heading'" role="heading" :aria-level="block.level" :class="'md-heading md-h' + block.level"><j-component src="one/nextera/idel/components/Spans.jvl" :spans="block.spans"></j-component></div>
     <hr v-if="block.kind == 'rule'">
+    <ul v-if="block.kind == 'list' && !block.ordered"><li v-for="item in block.items"><j-include src="one/nextera/idel/components/ListItem.jvl"></j-include></li></ul>
+    <ol v-if="block.kind == 'list' && block.ordered"><li v-for="item in block.items"><j-include src="one/nextera/idel/components/ListItem.jvl"></j-include></li></ol>
+    <table v-if="block.kind == 'table'">
+      <thead><tr><th v-for="cell in block.head"><j-component src="one/nextera/idel/components/Spans.jvl" :spans="cell.spans"></j-component></th></tr></thead>
+      <tbody><tr v-for="line in block.rows"><td v-for="cell in line.cells"><j-component src="one/nextera/idel/components/Spans.jvl" :spans="cell.spans"></j-component></td></tr></tbody>
+    </table>
     <div v-if="block.kind == 'code'" class="md-code-wrap">
       <pre><code><span v-for="piece in block.pieces" data-jv-class="piece.cls" data-jv-text="piece.text"></span></code></pre>
       <j-button class="line-action md-code-copy" title="Copy code" data-jvl-on-click="copy(block)">{{ block.copied ? block.copied : 'Copy' }}</j-button>

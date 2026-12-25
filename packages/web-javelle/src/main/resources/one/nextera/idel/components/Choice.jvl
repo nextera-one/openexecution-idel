@@ -1,0 +1,66 @@
+<template>
+  <span data-jv-component="choice" :class="look" role="group" :aria-label="label">
+    <j-button v-for="choice in choices" :key="choice.id" :class="classOf(choice)" :title="choice.title" :aria-label="choice.title" :aria-pressed="choice.id == value ? 'true' : 'false'" :data-theme="setting == 'theme' ? choice.id : null" :data-palette="setting == 'palette' ? choice.id : null" data-jvl-on-click="choose(choice.id)">{{ setting == 'palette' ? '' : choice.name }}</j-button>
+  </span>
+</template>
+
+<code lang="java">
+import io.javelle.plugins.nativebridge.Json;
+
+/** One setting with a few choices, as a row of buttons. */
+@Component("choice")
+public final class Choice {
+  @Prop private String setting;
+  @Prop private String label;
+  @Prop private String look;
+
+  @Computed private String value() { return Stores.use("settings").get().get(setting); }
+
+  @Computed private List<Json> choices() {
+    if (setting == "theme") {
+      return [{ "id": "dark", "name": "Dark", "title": "Dark theme" }, { "id": "light", "name": "Light", "title": "Light theme" }];
+    }
+    if (setting == "palette") {
+      List<Json> palettes = [];
+      for (String id : ["cyan", "blue", "sky", "teal", "mint", "green", "lime", "amber", "orange", "rose", "red", "fuchsia", "violet", "indigo", "slate", "stone"]) {
+        palettes.add({ "id": id, "title": id.substring(0, 1).toUpperCase() + id.substring(1) + " palette" });
+      }
+      return palettes;
+    }
+    if (setting == "fontSize") {
+      return [
+        { "id": "small", "name": "Small", "title": "Small font" }, { "id": "normal", "name": "Normal", "title": "Normal font" },
+        { "id": "large", "name": "Large", "title": "Large font" }, { "id": "xlarge", "name": "XL", "title": "Extra large font" }
+      ];
+    }
+    if (setting == "effect") {
+      return [
+        { "id": "none", "name": "Off", "title": "No visual effect" }, { "id": "matrix", "name": "Matrix", "title": "Matrix rain effect" },
+        { "id": "scanlines", "name": "Scanlines", "title": "CRT scanlines effect" }, { "id": "glow", "name": "Glow", "title": "Soft terminal glow effect" },
+        { "id": "pulse", "name": "Pulse", "title": "Terminal pulse effect" }
+      ];
+    }
+    if (setting == "ask.contextMode") {
+      return [
+        { "id": "none", "name": "Off", "title": "Start each Ask AI request fresh" },
+        { "id": "auto", "name": "Auto", "title": "Automatically send relevant recent Ask AI turns" },
+        { "id": "all", "name": "All", "title": "Send recent Ask AI turns" },
+        { "id": "selected", "name": "Pick", "title": "Send only picked Ask AI turns" }
+      ];
+    }
+    return [
+      { "id": "LOW", "name": "LOW", "title": "Only auto approve LOW risk matches" },
+      { "id": "MEDIUM", "name": "MED", "title": "Auto approve LOW and MEDIUM risk matches" }
+    ];
+  }
+
+  @Computed private String classOf(Json choice) {
+    return (setting == "palette" ? "palette-btn palette-" + choice.id : "theme-btn") + (choice.id == value() ? " active" : "");
+  }
+
+  public void choose(String id) {
+    Composables.useEventBus("idel.set").emit({ "name": setting, "value": id });
+    if (id == "selected") { Composables.useEventBus("idel.open").emit({ "panel": "ask-context" }); }
+  }
+}
+</code>

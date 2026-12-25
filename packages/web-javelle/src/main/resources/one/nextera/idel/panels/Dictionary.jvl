@@ -1,0 +1,95 @@
+<template>
+  <div data-jv-component="dictionary" class="panel-slot">
+    <j-dialog v-if="open" id="dictionary-dialog" class="panel-cover" role="dialog" aria-modal="true" aria-labelledby="dictionary-title" data-jvl-on-dismiss="close">
+      <j-dialog-panel class="dictionary-dialog">
+        <div class="dictionary-panel">
+          <div class="preferences-head">
+            <div>
+              <h2 id="dictionary-title">Command Dictionary</h2>
+              <p>IDEL commands mapped for <span id="dictionary-platform">{{ system }}</span></p>
+            </div>
+            <j-button class="icon-btn" title="Close" aria-label="Close command dictionary" data-jvl-on-click="close">x</j-button>
+          </div>
+          <div class="dictionary-search">
+            <j-input id="dictionary-search" type="search" autocomplete="off" spellcheck="false" placeholder="Search IDEL, OS command, or example: mkdir abc" aria-label="Search command dictionary" v-model="query"></j-input>
+            <span id="dictionary-count">{{ registry.loaded ? matches.size() + ' of ' + registry.entries.size() : 'Loading...' }}</span>
+          </div>
+          <div class="dictionary-results" id="dictionary-results">
+            <article v-for="entry in matches" :key="entry.id" class="dictionary-item">
+              <div class="dictionary-item-head">
+                <div class="dictionary-title">
+                  <code data-jv-text="entry.id"></code>
+                  <span :class="'dictionary-risk risk-' + entry.risk">{{ entry.risk }}</span>
+                  <span class="dictionary-category">{{ entry.category }}</span>
+                </div>
+                <j-button class="editor-btn dictionary-insert" title="Insert first example into the terminal" data-jvl-on-click="insert(entry)">Insert</j-button>
+              </div>
+              <p class="dictionary-summary">{{ entry.summary }}</p>
+              <div v-if="entry.conversion" class="dictionary-conversion">Native search maps to <code data-jv-text="entry.conversion"></code></div>
+              <div class="dictionary-mappings">
+                <div v-for="mapping in entry.mappings" :class="mapping.current ? 'dictionary-mapping dictionary-mapping-current' : 'dictionary-mapping dictionary-mapping-other'">
+                  <span class="dictionary-map-label">{{ mapping.label }}</span>
+                  <code data-jv-text="mapping.command"></code>
+                  <small v-if="mapping.note">{{ mapping.note }}</small>
+                </div>
+                <div v-if="entry.mappings.size() == 0" class="dictionary-mapping muted">Runtime/internal command. No direct OS argv mapping.</div>
+              </div>
+              <div v-if="entry.params && entry.params.size() > 0" class="dictionary-params">
+                <span v-for="param in entry.params" class="dictionary-param" :title="param.description">{{ param.name }}:{{ param.type }}{{ param.required ? '*' : '' }}</span>
+              </div>
+              <div v-if="entry.examples && entry.examples.size() > 0" class="dictionary-examples">
+                <code v-for="example in entry.examples.slice(0, 3)">{{ example }}</code>
+              </div>
+              <div v-if="entry.aliases.size() > 0" class="dictionary-aliases">Search-only aliases: {{ entry.aliases.join(', ') }}</div>
+            </article>
+          </div>
+          <div v-if="registry.loaded && matches.size() == 0" class="dictionary-empty" id="dictionary-empty">No matching commands.</div>
+        </div>
+      </j-dialog-panel>
+    </j-dialog>
+  </div>
+</template>
+
+<code lang="java">
+import io.javelle.plugins.nativebridge.Json;
+import one.nextera.idel.components.npm.page.PageApi;
+import one.nextera.idel.components.npm.text.TextApi;
+
+/** Every IDEL command, searchable by its own name or by the native command it stands for. */
+@Component("dictionary")
+public final class Dictionary {
+  @State private boolean open = false;
+  @State private String query = "";
+
+  @Computed private Json registry() { return Stores.use("registry").get(); }
+
+  @Computed private String platform() { return Stores.use("session").get().platform; }
+
+  @Computed private String system() { return TextApi.platformLabel(platform()); }
+
+  @Computed private List<Json> matches() {
+    return open ? TextApi.searchDictionary(registry().entries, query, platform() == "win32" ? "powershell" : "posix") : [];
+  }
+
+  @OnMounted
+  public void begin() {
+    Composables.useEventBus("idel.open").on(event -> {
+      if (event.panel == "dictionary") {
+        open = true;
+        Composables.useEventBus("idel.registry").emit({});
+        PageApi.select("dictionary-search");
+      }
+    });
+  }
+
+  public void close() {
+    open = false;
+    Composables.useEventBus("idel.focus").emit({});
+  }
+
+  public void insert(Json entry) {
+    close();
+    Composables.useEventBus("idel.type").emit({ "text": TextApi.dictionaryInsertLine(entry) });
+  }
+}
+</code>

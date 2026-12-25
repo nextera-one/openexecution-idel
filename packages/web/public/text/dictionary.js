@@ -4,6 +4,11 @@ import { quoteDictionaryValue, tokenizeIdel } from "./command-line.js";
 
 const ADAPTER_LABELS = { posix: "POSIX shell", powershell: "PowerShell", node: "IDEL runtime" };
 
+/** The commands of a server by category, then by name. */
+export function sortRegistry(entries) {
+  return entries.toSorted((a, b) => a.category.localeCompare(b.category) || a.id.localeCompare(b.id));
+}
+
 /** The best entries for a query, each with what a dictionary card shows. */
 export function searchDictionary(entries, query, serverAdapter, limit = 80) {
   const wanted = query.trim().toLowerCase();

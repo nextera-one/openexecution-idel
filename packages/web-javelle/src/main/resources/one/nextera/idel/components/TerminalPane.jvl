@@ -1,5 +1,5 @@
 <template>
-  <section class="term-output" role="log" data-jv-component="terminal-pane" :id="tab.id + '-panel'" :aria-labelledby="tab.id" :hidden="!active">
+  <section class="term-output" role="log" data-jv-component="terminal-pane" :id="tab.id + '-panel'" :aria-labelledby="tab.id" :hidden="!active" :aria-busy="asking ? 'true' : 'false'">
     <div v-for="row in rows" :key="row.id" :class="row.cls">
       <span v-if="row.kind == 'line'" class="line-body">{{ row.text }}</span>
 
@@ -13,8 +13,9 @@
 
       <div v-if="row.kind == 'approval'" class="approval-parts">
         <span>{{ row.text }}</span>
-        <j-button class="appr-btn yes" title="Run this command for real" :disabled="row.decided" data-jvl-on-click="decide(row, true)">Approve</j-button>
-        <j-button class="appr-btn no" title="Record a refusal without running" :disabled="row.decided" data-jvl-on-click="decide(row, false)">Decline</j-button>
+        <j-button class="appr-btn yes" title="Run this command for real" :disabled="row.decided" data-jvl-on-click="decide(row, 'yes')">Approve</j-button>
+        <j-button v-if="row.request" class="appr-btn auto" :title="row.problem == '' ? 'Approve this run and add this exact command to auto approve rules' : 'Auto approve unavailable: ' + row.problem" :disabled="row.decided || row.problem != ''" data-jvl-on-click="decide(row, 'auto')">Auto approve</j-button>
+        <j-button class="appr-btn no" title="Record a refusal without running" :disabled="row.decided" data-jvl-on-click="decide(row, 'no')">Decline</j-button>
       </div>
 
       <section v-if="row.kind == 'welcome'" class="welcome-card" aria-labelledby="welcome-title">
@@ -25,6 +26,12 @@
         <j-button class="line-action" title="Copy" data-jvl-on-click="copy(row)">{{ row.copied ? row.copied : 'Copy' }}</j-button>
         <j-button v-if="row.command" class="line-action" title="Run this command again" data-jvl-on-click="runAgain(row)">Run</j-button>
       </span>
+    </div>
+    <div v-if="asking" class="line ai-progress" role="status" aria-live="polite">
+      <span class="ai-progress-head">Asking AI</span>
+      <span class="ai-progress-dots" aria-hidden="true">...</span>
+      <span class="ai-progress-detail">{{ session.aiDetail }}</span>
+      <span class="ai-progress-meter" aria-hidden="true"><span></span></span>
     </div>
   </section>
 </template>
@@ -47,14 +54,25 @@ public final class TerminalPane {
 
   @Computed private Json session() { return Stores.use("session").get(); }
 
+  @Computed private Json settings() { return Stores.use("settings").get(); }
+
+  @Computed private boolean asking() { return session().aiDetail != "" && session().terminalId == tab.id; }
+
+  /** Whether an event is for this terminal. One without a tab is for the terminal used last. */
+  @Computed private boolean mine(Json event) { return event.tab ? event.tab == tab.id : session().terminalId == tab.id; }
+
   @OnMounted
   public void begin() {
-    Composables.useEventBus("idel.submit").on(event -> {
-      if (event.tab == tab.id) { submit(event.text); }
-    });
-    Composables.useEventBus("idel.line").on(event -> {
-      if (session().terminalId == tab.id) { line(event.text, event.cls); }
-    });
+    Composables.useEventBus("idel.submit").on(event -> { if (mine(event)) { submit(event.text); } });
+    Composables.useEventBus("idel.workflow").on(event -> { if (mine(event) && !session().running) { runSaved(event, true); } });
+    Composables.useEventBus("idel.line").on(event -> { if (mine(event)) { line(event.text, event.cls); } });
+    Composables.useEventBus("idel.markdown").on(event -> { if (mine(event)) { markdown(event.text); } });
+    Composables.useEventBus("idel.outcome").on(event -> { if (mine(event)) { outcome(event.outcome); } });
+    Composables.useEventBus("idel.approval").on(event -> { if (mine(event)) { askForReal(event.request); } });
+    Composables.useEventBus("idel.finished").on(event -> { if (mine(event)) { finished(event.good); } });
+    Composables.useEventBus("idel.show-row").on(event -> { if (mine(event)) { reveal(event.row); } });
+    Composables.useEventBus("idel.collect").on(event -> { collect(event.records); });
+    PageApi.followEnd(tab.id + "-panel");
     if (tab.id == "tab-1") { add({ "kind": "welcome", "cls": "welcome-row" }); }
     else { line(tab.title + ". Type an IDEL command and press Enter.", "muted"); }
   }
@@ -65,7 +83,6 @@ public final class TerminalPane {
     lastRow = lastRow + 1;
     row.id = lastRow;
     rows.add(row);
-    PageApi.toEnd(tab.id + "-panel");
   }
 
   /** The class says what the text is: cmd, ask, text, ok, err or muted. */
@@ -106,7 +123,33 @@ public final class TerminalPane {
   }
 
   public void starter(String command) {
+    Composables.useEventBus("idel.mode").emit({ "mode": "idel" });
     Composables.useEventBus("idel.type").emit({ "text": command });
+  }
+
+  public void startAsking() { Composables.useEventBus("idel.mode").emit({ "mode": "ask" }); }
+
+  /** Adds what this terminal holds to a list for searching. */
+  public void collect(List<Json> records) {
+    List<Json> lines = [];
+    for (Json row : rows) {
+      lines.add({ "text": textOf(row), "kind": row.kind == "approval" || row.kind == "welcome" ? "skip" : row.cls.startsWith("line cmd") ? "cmd" : row.cls.startsWith("line ask") ? "ask" : "" });
+    }
+    for (Json found : TextApi.terminalRecords(lines, tab.title)) { records.add({ "tab": tab.id, ...found }); }
+  }
+
+  @Computed private String textOf(Json row) {
+    if (row.kind != "outcome") { return row.text ? row.text : ""; }
+    return row.title + " " + row.resultName + "\n" + row.translation + "\n" + row.said + "\n" + row.reason + "\n" + row.stdout + "\n" + row.stderr;
+  }
+
+  /** Shows a row that was searched for, and marks it for a moment. */
+  public void reveal(int index) {
+    Json row = rows.get(index);
+    Composables.useEventBus("idel.show").emit({ "tab": tab });
+    PageApi.toChild(tab.id + "-panel", index, "center");
+    row.cls = row.cls + " search-focus";
+    Timers.setTimeout(() -> { row.cls = row.cls.replace(" search-focus", ""); }, 1800);
   }
 
   public void clear(String command) {
@@ -136,15 +179,37 @@ public final class TerminalPane {
 
   // Running
 
-  public void submit(String text) {
+  public void running(boolean busy) {
     Json next = session();
-    next.running = true;
+    next.running = busy;
     Stores.use("session").set(next);
+  }
+
+  public void submit(String text) {
+    running(true);
+    if (session().mode != "ask") {
+      perform(text);
+      return;
+    }
+    String command = TextApi.idelPromptCommandValue(text);
+    if (command == null) { ask(text, ""); }
+    else if (command != "") { perform(command); }
+    else {
+      line("Usage: idel> verb.scope param=value", "err");
+      finished(false);
+    }
+  }
+
+  public void perform(String text) {
     List<String> commands = TextApi.multilineCommands(text);
-    if (next.batch && commands.size() > 1) {
+    if (session().batch && commands.size() > 1) {
       line("idel> " + text, "cmd");
       startBatch(commands);
     } else { execute(text, true); }
+  }
+
+  public void ask(String intent, String echo) {
+    Composables.useEventBus("idel.ask").emit({ "tab": tab.id, "intent": intent, "echo": echo });
   }
 
   public void startBatch(List<String> commands) {
@@ -181,18 +246,37 @@ public final class TerminalPane {
       finished(false);
       return;
     }
-    Json next = session();
-    next.running = false;
-    Stores.use("session").set(next);
+    running(false);
     Composables.useEventBus("idel.logs").emit({});
-    PageApi.focus("input");
+    Composables.useEventBus("idel.focus").emit({});
   }
 
+  /** Runs one command. The steps of a batch are not echoed: their batch has shown them. */
   public void execute(String command, boolean echo) {
     if (TextApi.isSingleLocalClearCommand(command)) {
       clear(command);
       finished(true);
       return;
+    }
+    if (TextApi.isWorkflowCommand(command)) {
+      workflow(command);
+      return;
+    }
+    if (echo && !TextApi.isBatchLine(command)) {
+      Json learning = TextApi.parseLearnCommand(command);
+      if (learning != null) {
+        learn(command, learning);
+        return;
+      }
+      if (TextApi.isAskAiCommand(command)) {
+        String intent = TextApi.askAiIntent(command);
+        if (intent) { ask(intent, "idel> " + command); }
+        else {
+          line("Usage: ask.ai prompt=\"what you want to do\"", "err");
+          finished(false);
+        }
+        return;
+      }
     }
     if (echo) { line("idel> " + command, "cmd"); }
     Json seen = { "ok": false };
@@ -217,6 +301,105 @@ public final class TerminalPane {
     });
   }
 
+  // Saved workflows
+
+  @Computed private List<Json> workflows() { return TextApi.readWorkflows(LocalStorage.get("idel.workflows", "")); }
+
+  public void keepWorkflows(List<Json> next) {
+    Json text = next;
+    LocalStorage.set("idel.workflows", text.toString());
+  }
+
+  public void runSaved(Json saved, boolean echo) {
+    running(true);
+    if (echo) { line("workflow> " + saved.name, "cmd"); }
+    List<String> commands = TextApi.multilineCommands(saved.command);
+    if (commands.size() > 1) {
+      line("idel> " + saved.command, "cmd");
+      startBatch(commands);
+    } else { execute(saved.command.trim(), true); }
+  }
+
+  public void workflow(String command) {
+    Json parsed = TextApi.parseIdelLine(command);
+    Json params = parsed.params;
+    List<String> args = parsed.args;
+    line("idel> " + command, "cmd");
+    if (parsed.command == "open.workflows") {
+      Composables.useEventBus("idel.open").emit({ "panel": "workflows" });
+      finished(true);
+      return;
+    }
+    if (parsed.command == "list.workflows") {
+      String listed = "";
+      for (Json saved : workflows()) { listed = listed + (listed == "" ? "" : "\n") + saved.name + ": " + saved.command; }
+      line(listed == "" ? "(no workflows)" : listed, "text");
+      finished(true);
+      return;
+    }
+    if (parsed.command == "save.workflow") {
+      String title = params.name ? params.name : params.title ? params.title : "";
+      String steps = params.command ? params.command : params.steps ? params.steps : args.join(" ");
+      if (title.trim() == "" || steps.trim() == "") {
+        line("Usage: save.workflow name=<name> command=\"<cmd.one && cmd.two>\"", "err");
+        finished(false);
+        return;
+      }
+      keepWorkflows(TextApi.withWorkflow(workflows(), title.trim(), steps.trim()));
+      line("saved workflow: " + title.trim(), "ok");
+      finished(true);
+      return;
+    }
+    String wanted = params.name ? params.name : args.size() > 0 ? args.get(0) : "";
+    for (Json saved : workflows()) {
+      if (saved.name == wanted.trim()) {
+        if (parsed.command == "run.workflow") {
+          runSaved(saved, false);
+          return;
+        }
+        keepWorkflows(TextApi.withoutWorkflow(workflows(), saved.name));
+        line("removed workflow: " + saved.name, "ok");
+        finished(true);
+        return;
+      }
+    }
+    line("No workflow named " + (wanted.trim() == "" ? "(missing)" : wanted.trim()) + ".", "err");
+    finished(false);
+  }
+
+  // Learning an installed program
+
+  public void learn(String command, Json wanted) {
+    line("idel> " + command, "cmd");
+    if (!wanted.cli) {
+      line("Usage: learn <cli> [--write]  or  learn.cli cli=<cli> write=true", "err");
+      finished(false);
+      return;
+    }
+    line("Introspecting \"" + wanted.cli + "\" and drafting IDEL commands...", "muted");
+    ServerApi.call("POST", "/api/learn", { "cli": wanted.cli, "write": wanted.write }, (status, found) -> {
+      if (status == 200) { learned(found); }
+      else { line("Learn error: " + (found.error ? found.error : "HTTP " + status), "err"); }
+      finished(status == 200);
+    });
+  }
+
+  public void learned(Json found) {
+    line("Learned " + found.cli + "  (" + found.accepted + " accepted, " + found.rejected + " rejected)", "text");
+    for (Json drafted : found.commands) {
+      line("  " + (drafted.accepted ? "✓ " : "✗ ") + drafted.id + (drafted.risk ? " [" + drafted.risk + "]" : "") + "  "
+          + (drafted.summary ? drafted.summary : drafted.errors ? drafted.errors.join("; ") : ""), drafted.accepted ? "ok" : "err");
+      if (drafted.verification && drafted.verification.failures) {
+        for (String failure : drafted.verification.failures) { line("      · " + failure, "err"); }
+      }
+    }
+    if (found.path) {
+      Composables.useEventBus("idel.registry").emit({ "again": true });
+      line("wrote and loaded " + found.accepted + " learned command(s) from " + found.path, "ok");
+    } else if (found.accepted > 0) { line("Preview only. Re-run with --write to save " + found.accepted + " command(s).", "muted"); }
+    else { line("Nothing valid to learn; no defs written.", "err"); }
+  }
+
   // Result cards
 
   public void outcome(Json found) {
@@ -235,7 +418,7 @@ public final class TerminalPane {
       "result": result,
       "resultName": result.replaceAll("_", " "),
       "resultClass": "execution-result " + (List.of("blocked_before_execution", "failed").contains(result) ? "err" : List.of("success", "dry_run").contains(result) ? "ok" : ""),
-      "translation": translationOf(found.plan),
+      "translation": TextApi.planLine(found.plan),
       "said": said,
       "open": risk == "HIGH" || risk == "CRITICAL" || result == "blocked_before_execution",
       "reason": found.decision == null || !found.decision.reason ? "No additional policy reason was provided." : found.decision.reason,
@@ -248,16 +431,6 @@ public final class TerminalPane {
     announce(record.command + ". " + said);
   }
 
-  @Computed private String translationOf(Json plan) {
-    if (plan == null) { return ""; }
-    if (plan.command == "@node") { return plan.describe ? plan.describe : ""; }
-    String text = plan.command;
-    if (plan.argv != null) {
-      for (String arg : plan.argv) { text = text + " " + arg; }
-    }
-    return text;
-  }
-
   @Computed private String describe(String result) {
     if (result == "success") { return "✓ executed."; }
     if (result == "dry_run") { return "dry run. No files were changed."; }
@@ -267,12 +440,17 @@ public final class TerminalPane {
     return result;
   }
 
-  // Approving a command that the policy holds back
+  // Approving a command that the policy or the AI provider holds back
 
   public void askToApprove(String command, Json found) {
     if (!found.approvalId || found.record == null || found.record.result != "approval_required") { return; }
     waiting(1);
     add({ "kind": "approval", "cls": "line approval", "text": "Approve this command? ", "approvalId": found.approvalId, "decided": false });
+  }
+
+  public void askForReal(Json request) {
+    waiting(1);
+    add({ "kind": "approval", "cls": "line approval", "text": "Run this for real? ", "request": request, "problem": TextApi.ruleProblem(request), "decided": false });
   }
 
   public void waiting(int change) {
@@ -281,17 +459,35 @@ public final class TerminalPane {
     Stores.use("session").set(next);
   }
 
-  public void decide(Json row, boolean approve) {
+  /** The choice is yes, no, or auto: yes, and the same command without asking from now on. */
+  public void decide(Json row, String choice) {
     if (row.decided) { return; }
     row.decided = true;
     row.cls = "line approval decided";
-    row.text = approve ? "Approved — running… " : "Declined. ";
+    row.text = choice == "no" ? "Declined. " : "Approved — running… ";
     waiting(-1);
-    ServerApi.call("POST", "/api/run/approve", { "approvalId": row.approvalId, "approve": approve }, (status, data) -> {
+    if (row.request) {
+      String rule = choice == "auto" ? TextApi.ruleFor(row.request.command) : "";
+      if (rule != "") {
+        String done = settings().get("autoApprove.patterns").contains(rule) ? "already saved" : "saved";
+        row.text = "Auto-approved — " + done + "; running… ";
+        allow(rule);
+        line("↳ auto-approve rule " + done + ": " + rule, "ok");
+      }
+      Composables.useEventBus("idel.decision").emit({ "request": row.request, "approve": choice != "no", "rule": rule });
+      return;
+    }
+    ServerApi.call("POST", "/api/run/approve", { "approvalId": row.approvalId, "approve": choice == "yes" }, (status, data) -> {
       if (status == 200) { outcome(data); }
       else { line("Approval failed: " + (data.error ? data.error : "HTTP " + status), "err"); }
       Composables.useEventBus("idel.logs").emit({});
     });
+  }
+
+  /** Adds an auto approve rule and turns the rules on. */
+  public void allow(String rule) {
+    Composables.useEventBus("idel.set").emit({ "name": "autoApprove.patterns", "value": TextApi.addRule(settings().get("autoApprove.patterns"), rule) });
+    Composables.useEventBus("idel.set").emit({ "name": "autoApprove.enabled", "value": true });
   }
 }
 </code>

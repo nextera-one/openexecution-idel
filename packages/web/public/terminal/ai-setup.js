@@ -1,5 +1,6 @@
 // Choosing and configuring an AI provider.
 
+import { knownProviders, pickProvider, providerLabel } from "../text/providers.js";
 import { apiFetch } from "./api.js";
 import { $, modeAskBtn } from "./dom.js";
 import { fetchHealth, setNativeAvailability } from "./health.js";
@@ -24,12 +25,6 @@ let agentStatusKnown = false;
 let configuredAiProviders = [];
 let switchToAskAfterSetup = false;
 const AI_PROVIDER_KEY = "idel.ai.provider";
-const AI_PROVIDER_LABELS = {
-  cli: "Claude Code subscription",
-  api: "Anthropic Claude API",
-  openai: "OpenAI API",
-  gemini: "Google Gemini API",
-};
 
 export function initClaudeSetupDialog() {
   claudeSetupClose?.addEventListener("click", closeClaudeSetupDialog);
@@ -40,7 +35,7 @@ export function initClaudeSetupDialog() {
   aiProviderSelect?.addEventListener("change", () => {
     selectAiProvider(aiProviderSelect.value);
     setClaudeSetupStatus(shared.activeAiProvider
-      ? `${AI_PROVIDER_LABELS[shared.activeAiProvider] ?? shared.activeAiProvider} selected for new requests.`
+      ? `${providerLabel(shared.activeAiProvider)} selected for new requests.`
       : "No AI provider is configured on this server.");
   });
   aiApiKey?.addEventListener("input", syncAiKeyForm);
@@ -81,10 +76,10 @@ async function configureAiProviderFromDialog() {
   const provider = String(aiKeyProvider?.value ?? "").trim();
   const apiKey = String(aiApiKey?.value ?? "").trim();
   if (!provider || !apiKey || !aiKeyConnect) return;
-  const providerLabel = AI_PROVIDER_LABELS[provider] ?? provider;
+  const label = providerLabel(provider);
   aiKeyConnect.disabled = true;
   aiKeyConnect.textContent = "Connecting…";
-  setClaudeSetupStatus(`Connecting ${providerLabel} to this IDEL session…`);
+  setClaudeSetupStatus(`Connecting ${label} to this IDEL session…`);
   resetAiKeyField();
   try {
     const res = await apiFetch("/api/agent/configure", {
@@ -98,9 +93,9 @@ async function configureAiProviderFromDialog() {
     setAiProviderCatalog(data.agentProviders, data.agentProvider);
     selectAiProvider(provider);
     renderSetupChecklist();
-    setClaudeSetupStatus(`${providerLabel} connected for this session. The key will be verified on the first request.`);
+    setClaudeSetupStatus(`${label} connected for this session. The key will be verified on the first request.`);
   } catch (err) {
-    setClaudeSetupStatus(`Could not connect ${providerLabel}: ${err?.message ?? "request failed"}`);
+    setClaudeSetupStatus(`Could not connect ${label}: ${err?.message ?? "request failed"}`);
   } finally {
     aiKeyConnect.textContent = "Connect provider";
     syncAiKeyForm();
@@ -110,9 +105,9 @@ async function configureAiProviderFromDialog() {
 export function openClaudeSetupDialog({ switchToAsk = false, message = "" } = {}) {
   switchToAskAfterSetup = switchToAsk;
   syncAiProviderUi();
-  const providerLabel = AI_PROVIDER_LABELS[shared.activeAiProvider] ?? shared.activeAiProvider;
-  setClaudeSetupStatus(message || (providerLabel
-    ? `Ready · ${providerLabel}`
+  const label = providerLabel(shared.activeAiProvider);
+  setClaudeSetupStatus(message || (label
+    ? `Ready · ${label}`
     : "Ask AI is not configured on this server."));
   if (!claudeSetupDialog) return;
   if (typeof claudeSetupDialog.showModal === "function") claudeSetupDialog.showModal();
@@ -138,8 +133,8 @@ async function checkClaudeSetup() {
     const available = await refreshAgentAvailability();
     if (available) {
       const shouldSwitchToAsk = switchToAskAfterSetup;
-      const providerLabel = AI_PROVIDER_LABELS[shared.activeAiProvider] ?? shared.activeAiProvider;
-      setClaudeSetupStatus(providerLabel ? `Ask AI is ready · ${providerLabel}` : "Ask AI is ready.");
+      const label = providerLabel(shared.activeAiProvider);
+      setClaudeSetupStatus(label ? `Ask AI is ready · ${label}` : "Ask AI is ready.");
       closeClaudeSetupDialog();
       if (shouldSwitchToAsk) activateAskMode();
     } else {
@@ -165,15 +160,8 @@ export function setAgentAvailability(available) {
 }
 
 export function setAiProviderCatalog(providers, serverDefault = "") {
-  configuredAiProviders = Array.isArray(providers)
-    ? providers.filter((id) => typeof id === "string" && AI_PROVIDER_LABELS[id])
-    : [];
-  const saved = storageGet(AI_PROVIDER_KEY) || "";
-  shared.activeAiProvider = configuredAiProviders.includes(saved)
-    ? saved
-    : configuredAiProviders.includes(serverDefault)
-      ? serverDefault
-      : configuredAiProviders[0] || "";
+  configuredAiProviders = knownProviders(providers);
+  shared.activeAiProvider = pickProvider(configuredAiProviders, storageGet(AI_PROVIDER_KEY), serverDefault);
   if (shared.activeAiProvider) storageSet(AI_PROVIDER_KEY, shared.activeAiProvider);
   else storageRemove(AI_PROVIDER_KEY);
   syncAiProviderUi();
@@ -194,7 +182,7 @@ function syncAiProviderUi() {
       aiProviderSelect.disabled = true;
     } else {
       for (const id of configuredAiProviders) {
-        aiProviderSelect.add(new Option(AI_PROVIDER_LABELS[id] ?? id, id));
+        aiProviderSelect.add(new Option(providerLabel(id), id));
       }
       aiProviderSelect.disabled = false;
       aiProviderSelect.value = shared.activeAiProvider;

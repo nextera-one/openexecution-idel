@@ -1,17 +1,10 @@
 // Result cards, and approving a command the policy holds back.
 
+import { planLine } from "../text/command-line.js";
 import { apiFetch } from "./api.js";
 import { refreshLogs } from "./audit-log.js";
 import { announceTerminal, html, line } from "./output.js";
 import { shared } from "./state.js";
-
-/** The platform command an outcome maps to (the "original command" preview). */
-export function translateLine(o) {
-  const plan = o.plan;
-  if (!plan) return "";
-  if (plan.command === "@node") return plan.describe || "";
-  return plan.command + (plan.argv?.length ? " " + plan.argv.join(" ") : "");
-}
 
 /** Render an execution review card with the decision evidence kept together. */
 export function renderOutcome(o) {
@@ -37,7 +30,7 @@ export function renderOutcome(o) {
   header.append(title, badges);
   wrap.appendChild(header);
 
-  const translated = translateLine(o);
+  const translated = planLine(o.plan);
   if (translated) {
     const tl = document.createElement("div");
     tl.className = "execution-translation";

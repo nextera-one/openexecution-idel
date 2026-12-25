@@ -1,22 +1,19 @@
-// Optional background effects.
+// The optional background effect that needs drawing. The others are only styles.
 
-import { DEFAULT_PREFERENCES } from "./preferences.js";
-
-export const reducedMotionMedia = typeof window.matchMedia === "function" ? window.matchMedia("(prefers-reduced-motion: reduce)") : null;
+const reducedMotionMedia = typeof window.matchMedia === "function" ? window.matchMedia("(prefers-reduced-motion: reduce)") : null;
 let effectCanvas = null;
 let matrixAnimationId = 0;
 let matrixColumns = [];
 let matrixLastFrame = 0;
-export const EFFECTS = new Set(["none", "matrix", "scanlines", "glow", "pulse"]);
+let currentEffect = "none";
 
 export function applyTerminalEffect(effect) {
-  const selected = EFFECTS.has(effect) ? effect : DEFAULT_PREFERENCES.effect;
-  if (selected === "matrix" && !reducedMotionMedia?.matches) {
-    startMatrixEffect();
-    return;
-  }
-  stopMatrixEffect();
+  currentEffect = effect;
+  if (effect === "matrix" && !reducedMotionMedia?.matches) startMatrixEffect();
+  else stopMatrixEffect();
 }
+
+reducedMotionMedia?.addEventListener("change", () => applyTerminalEffect(currentEffect));
 
 function ensureEffectCanvas() {
   if (effectCanvas) return effectCanvas;

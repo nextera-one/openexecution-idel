@@ -6,10 +6,18 @@
 
 <code lang="java">
 import io.javelle.plugins.nativebridge.Json;
+import one.nextera.idel.components.npm.page.PageApi;
+import one.nextera.idel.components.npm.server.ServerApi;
+import one.nextera.idel.components.npm.text.TextApi;
 
 /**
  * Defines what the parts of the page share. A part reads it with
  * Stores.use("session").get(), which also redraws that part when it changes.
+ *
+ * session:  what is going on now
+ * registry: the commands this server knows
+ * settings: what the user chose. A part changes one with the event "idel.set"
+ *           { name, value }; it is kept in this browser as "idel.<name>".
  */
 @Component("main-layout")
 public final class MainLayout {
@@ -18,7 +26,8 @@ public final class MainLayout {
     "batch": false,
     "running": false,
     "aiBusy": false,
-    "aiText": "Asking AI",
+    "aiText": "",
+    "aiDetail": "",
     "pendingApprovals": 0,
     "tabs": [{ "id": "tab-1", "type": "terminal", "title": "Terminal 1", "history": [], "recalled": -1 }],
     "tabId": "tab-1",
@@ -26,12 +35,91 @@ public final class MainLayout {
     "online": false,
     "status": "connecting…",
     "server": "",
+    "remote": "",
     "platform": "",
     "nativeAvailable": true,
+    "nativeFailures": 0,
     "aiAvailable": true,
     "aiProvider": "",
-    "aiProviders": [],
-    "dialogs": []
+    "aiProviders": []
   }).get();
+
+  @State private Json registry = Stores.defineStore("registry", { "loaded": false, "entries": [] }).get();
+
+  @State private Json settings = Stores.defineStore("settings", {
+    "theme": "dark",
+    "palette": "cyan",
+    "fontSize": "normal",
+    "effect": "none",
+    "showLogs": true,
+    "blockPaste": false,
+    "blockCopy": false,
+    "autoApprove.enabled": false,
+    "autoApprove.patterns": TextApi.defaultApprovalPatterns,
+    "autoApprove.maxRisk": "LOW",
+    "ask.contextMode": "none",
+    "ask.contextSelected": [],
+    "ask.transcript": []
+  }).get();
+
+  @OnMounted
+  public void begin() {
+    String remote = ServerApi.normalize(LocalStorage.get("idel.apiBase", ""));
+    if (remote) { ServerApi.use(remote, ""); }
+    restore();
+    Composables.useEventBus("idel.set").on(event -> { change(event.name, event.value); });
+    Composables.useEventBus("idel.registry").on(event -> { load(event.again); });
+    apply();
+  }
+
+  /** Takes over what was saved, as far as it is still a choice. */
+  public void restore() {
+    Json next = Stores.use("settings").get();
+    Json choices = {
+      "theme": ["dark", "light"],
+      "palette": ["cyan", "blue", "sky", "teal", "mint", "green", "lime", "amber", "orange", "rose", "red", "fuchsia", "violet", "indigo", "slate", "stone"],
+      "fontSize": ["small", "normal", "large", "xlarge"],
+      "effect": ["none", "matrix", "scanlines", "glow", "pulse"],
+      "autoApprove.maxRisk": ["LOW", "MEDIUM"],
+      "ask.contextMode": ["none", "auto", "all", "selected"]
+    };
+    for (String name : choices.keys()) {
+      String saved = LocalStorage.get("idel." + name, "");
+      if (choices.get(name).contains(saved)) { next.set(name, saved); }
+    }
+    next.showLogs = LocalStorage.get("idel.showLogs", "") != "false";
+    for (String name : ["blockPaste", "blockCopy", "autoApprove.enabled"]) {
+      next.set(name, LocalStorage.get("idel." + name, "") == "true");
+    }
+    next.set("autoApprove.patterns", LocalStorage.get("idel.autoApprove.patterns", TextApi.defaultApprovalPatterns));
+    next.set("ask.transcript", TextApi.readTurns(LocalStorage.get("idel.ask.transcript", "")));
+    next.set("ask.contextSelected", TextApi.readPicks(LocalStorage.get("idel.ask.contextSelected", ""), next.get("ask.transcript")));
+    Stores.use("settings").set(next);
+  }
+
+  /** Reads the commands of the server, once unless asked again. */
+  public void load(boolean again) {
+    if (registry.loaded && !again) { return; }
+    ServerApi.call("GET", "/api/registry", null, (status, entries) -> {
+      if (status == 200) { registry = Stores.use("registry").set({ "loaded": true, "entries": TextApi.sortRegistry(entries) }); }
+    });
+  }
+
+  public void change(String name, Json value) {
+    Json next = Stores.use("settings").get();
+    next.set(name, value);
+    Stores.use("settings").set(next);
+    // A turn that is no longer kept cannot stay picked.
+    if (name == "ask.transcript") { change("ask.contextSelected", TextApi.readPicks(next.get("ask.contextSelected").toString(), value)); }
+    if (name == "ask.transcript" || name == "ask.contextSelected") { LocalStorage.set("idel." + name, value.toString()); }
+    else { LocalStorage.set("idel." + name, String.valueOf(value)); }
+    apply();
+  }
+
+  public void apply() {
+    Json now = Stores.use("settings").get();
+    PageApi.look("theme-" + now.theme + " palette-" + now.palette + " font-" + now.fontSize + " effect-" + now.effect
+        + (now.showLogs ? "" : " logs-hidden") + (now.blockPaste ? " paste-blocked" : "") + (now.blockCopy ? " copy-blocked" : ""), now.effect);
+  }
 }
 </code>

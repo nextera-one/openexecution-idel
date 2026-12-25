@@ -1,0 +1,139 @@
+<template>
+  <div data-jv-component="palette" class="panel-slot">
+    <j-dialog v-if="open" id="palette-dialog" class="panel-cover" role="dialog" aria-modal="true" aria-label="Command palette" data-jvl-on-dismiss="close">
+      <j-dialog-panel class="palette-dialog">
+        <div class="palette-panel">
+          <div class="palette-search">
+            <j-input id="palette-search" type="search" autocomplete="off" spellcheck="false" aria-label="Search commands, workflows, and actions" placeholder="Search commands, workflows, actions..." v-model="query" data-jvl-on-input="narrow" data-jvl-on-keydown="key($event)"></j-input>
+            <j-button class="icon-btn" title="Close" aria-label="Close command palette" data-jvl-on-click="close">x</j-button>
+          </div>
+          <div class="palette-results" id="palette-results" role="listbox" aria-label="Matching actions">
+            <j-button v-for="(item, index) in items" role="option" :class="index == selected ? 'palette-item sel' : 'palette-item'" :aria-selected="index == selected ? 'true' : 'false'" data-jvl-on-mouseenter="point(index)" data-jvl-on-click="choose(item)">
+              <span class="palette-item-title"><span>{{ item.title }}</span><span class="palette-kind">{{ item.kind }}</span></span>
+              <span class="palette-item-detail">{{ item.detail }}</span>
+            </j-button>
+          </div>
+          <div v-if="items.size() == 0" class="palette-empty" id="palette-empty">No matching actions.</div>
+        </div>
+      </j-dialog-panel>
+    </j-dialog>
+  </div>
+</template>
+
+<code lang="java">
+import io.javelle.plugins.nativebridge.Json;
+import one.nextera.idel.components.npm.page.PageApi;
+import one.nextera.idel.components.npm.text.TextApi;
+
+/** The command palette (Ctrl+K). Choosing an item sends its event to the part that does the work. */
+@Component("palette")
+public final class Palette {
+  @State private boolean open = false;
+  @State private String query = "";
+  @State private int selected = 0;
+  @State private String typed = "";
+  @State private List<Json> workflows = [];
+
+  @Computed private Json session() { return Stores.use("session").get(); }
+
+  @OnMounted
+  public void begin() {
+    Composables.useEventBus("idel.open").on(event -> {
+      if (event.panel == "palette") { show(); }
+    });
+    PageApi.onKey(event -> {
+      if ((event.ctrlKey || event.metaKey) && !event.shiftKey && event.key.toLowerCase() == "k") {
+        PageApi.hold(event);
+        show();
+      }
+    });
+  }
+
+  public void show() {
+    query = "";
+    selected = 0;
+    typed = PageApi.text("input").trim();
+    workflows = TextApi.readWorkflows(LocalStorage.get("idel.workflows", ""));
+    open = true;
+    Composables.useEventBus("idel.registry").emit({});
+    PageApi.focus("palette-search");
+  }
+
+  public void close() {
+    open = false;
+    Composables.useEventBus("idel.focus").emit({});
+  }
+
+  @Computed private List<Json> items() { return TextApi.rankItems(all(), query); }
+
+  @Computed private List<Json> all() {
+    List<Json> found = [];
+    if (typed != "") { found.add({ "title": "Save current input as workflow", "kind": "Workflow", "detail": typed, "event": "idel.open", "data": { "panel": "workflows", "command": typed } }); }
+    found.add({ "title": "New terminal", "kind": "Workspace", "detail": "Open a new terminal tab", "event": "idel.tab", "data": { "type": "terminal" } });
+    found.add({ "title": "New native shell", "kind": "Workspace", "detail": "Open a direct OS shell tab", "event": "idel.tab", "data": { "type": "native" } });
+    if (inShell()) {
+      found.add(shell("copy", "Copy active shell output", "Copy selected text, or the visible native shell output"));
+      found.add(shell("screenshot", "Screenshot active shell", "Open screenshot options for this native shell"));
+      found.add(shell("interrupt", "Interrupt active shell", "Send Ctrl+C / SIGINT to the native shell"));
+      found.add(shell("terminate", "Terminate active shell", "Send SIGTERM to the native shell"));
+      found.add(shell("kill", "Kill active shell", "Send SIGKILL to the native shell"));
+      found.add(shell("restart", "Restart active shell", "Stop this shell and start a fresh one in the same tab"));
+      found.add(shell("close", "Close active shell", "Close this native shell tab"));
+    }
+    found.add(panel("search", "Search terminal history", "Search", "Prompts, answers, commands, and replies"));
+    found.add(panel("shell-sessions", "Open shell sessions", "Workspace", "Attach, focus, or close native shell sessions"));
+    found.add(panel("dictionary", "Open dictionary", "Reference", "Search IDEL to OS mappings"));
+    found.add(panel("knowledge", "Open knowledge base", "Reference", "Batch, native, sudo, and package examples"));
+    found.add(panel("workflows", "Open workflows", "Workflow", "Create and run saved batches"));
+    found.add(panel("setup", "Open setup checklist", "Setup", "Review local IDEL readiness"));
+    found.add(panel("preferences", "Preferences", "Settings", "Theme, palette, font size, audit panel"));
+    found.add(panel("ai-setup", "Ask AI setup", "AI", "Configure AI providers"));
+    found.add({ "title": session().batch ? "Turn batch input off" : "Turn batch input on", "kind": "Input", "detail": "Switch single-line and multiline command entry", "event": "idel.batch", "data": {} });
+    for (Json workflow : workflows) {
+      found.add({ "title": workflow.name, "kind": "Workflow", "detail": workflow.command, "keywords": workflow.name + " " + workflow.command, "event": "idel.workflow", "data": workflow });
+    }
+    for (Json entry : Stores.use("registry").get().entries) {
+      found.add({ "title": entry.id, "kind": "Command", "detail": entry.summary ? entry.summary : "", "keywords": TextApi.dictionaryHaystack(entry), "event": "idel.type", "data": { "text": TextApi.dictionaryInsertLine(entry) } });
+    }
+    return found;
+  }
+
+  @Computed private Json panel(String id, String title, String kind, String detail) {
+    return { "title": title, "kind": kind, "detail": detail, "event": "idel.open", "data": { "panel": id } };
+  }
+
+  @Computed private Json shell(String does, String title, String detail) {
+    return { "title": title, "kind": "Workspace", "detail": detail, "event": "idel.shell", "data": { "does": does, "tab": session().tabId } };
+  }
+
+  @Computed private boolean inShell() {
+    for (Json tab : session().tabs) {
+      if (tab.id == session().tabId) { return tab.type == "native"; }
+    }
+    return false;
+  }
+
+  public void narrow() { selected = 0; }
+
+  public void point(int index) { selected = index; }
+
+  public void key(Object event) {
+    List<Json> shown = items();
+    if (shown.size() == 0) { return; }
+    if (event.key == "ArrowDown" || event.key == "ArrowUp") {
+      PageApi.hold(event);
+      selected = (selected + (event.key == "ArrowDown" ? 1 : shown.size() - 1)) % shown.size();
+      PageApi.toChild("palette-results", selected);
+    }
+    if (event.key == "Enter") {
+      PageApi.hold(event);
+      choose(shown.get(Math.min(selected, shown.size() - 1)));
+    }
+  }
+
+  public void choose(Json item) {
+    close();
+    Composables.useEventBus(item.event).emit(item.data);
+  }
+}
+</code>

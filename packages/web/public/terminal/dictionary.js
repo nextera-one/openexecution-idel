@@ -1,7 +1,7 @@
 // The searchable command dictionary.
 
 import { apiFetch } from "./api.js";
-import { dictionaryInsertLine, searchDictionary } from "../text/dictionary.js";
+import { dictionaryInsertLine, searchDictionary, sortRegistry } from "../text/dictionary.js";
 import { $, dictionaryDialog, input } from "./dom.js";
 import { focusActiveInput } from "./input.js";
 import { shared } from "./state.js";
@@ -50,8 +50,7 @@ export async function loadDictionary(force = false) {
   dictionaryCount.textContent = "Loading...";
   try {
     const res = await apiFetch("/api/registry");
-    shared.dictionaryEntries = res.ok ? await res.json() : [];
-    shared.dictionaryEntries.sort((a, b) => a.category.localeCompare(b.category) || a.id.localeCompare(b.id));
+    shared.dictionaryEntries = res.ok ? sortRegistry(await res.json()) : [];
     shared.registryCommandCount = shared.dictionaryEntries.length;
     shared.dictionaryLoaded = true;
   } catch {

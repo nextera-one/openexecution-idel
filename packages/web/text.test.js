@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { addRule, autoApproval, defaultApprovalPatterns, ruleFor, ruleProblem } from "./public/text/approval-rules.js";
-import { keepTurns, newTurn, readTurns, requestWithTurns, turnsToSend, withAnswer, withEvent } from "./public/text/ask-context.js";
+import { keepTurns, newTurn, readPicks, readTurns, requestWithTurns, turnsToSend, withAnswer, withEvent } from "./public/text/ask-context.js";
 import {
   askAiIntent,
   completeLine,
@@ -11,15 +11,18 @@ import {
   isSingleLocalClearCommand,
   parseIdelLine,
   parseLearnCommand,
+  planLine,
   quoteDictionaryValue,
   rowsToClear,
   splitBatchLine,
   tokenizeIdel,
 } from "./public/text/command-line.js";
-import { dictionaryHaystack, dictionaryInsertLine, rankItems, searchDictionary } from "./public/text/dictionary.js";
+import { dictionaryHaystack, dictionaryInsertLine, rankItems, searchDictionary, sortRegistry } from "./public/text/dictionary.js";
 import { highlightPieces, languageForPath } from "./public/text/highlight.js";
 import { markdownBlocks } from "./public/text/markdown.js";
-import { searchRecords } from "./public/text/search.js";
+import { redactSecrets } from "./public/text/redact.js";
+import { searchRecords, terminalRecords, turnRecords } from "./public/text/search.js";
+import { readWorkflows, withWorkflow, withoutWorkflow } from "./public/text/workflows.js";
 
 describe("command line text", () => {
   it("splits words, keeping quotes and escapes together", () => {
@@ -304,5 +307,69 @@ describe("history search", () => {
     expect(searchRecords(records, " ").error).toBe("Type to search.");
     expect(searchRecords(records, "zzz")).toEqual({ error: "No matches.", total: 0, results: [] });
     expect(searchRecords(records, "x", {}, 0)).toMatchObject({ total: 1, results: [] });
+  });
+});
+
+describe("history as search records", () => {
+  it("tells commands and their replies from questions and answers", () => {
+    const rows = [
+      { text: "Terminal 1 is ready", kind: "" },
+      { text: "idel> show.path", kind: "cmd" },
+      { text: "/home/me", kind: "" },
+      { text: "Approve this command?", kind: "skip" },
+      { text: "? what is here", kind: "ask" },
+      { text: "A project.", kind: "" },
+      { text: "batch 1/2> show.time", kind: "" },
+      { text: "12:00", kind: "" },
+      { text: 'idel> ask.ai prompt="why"', kind: "cmd" },
+      { text: "Because.", kind: "" },
+    ];
+    expect(terminalRecords(rows, "Terminal 1").map(({ source, row }) => [source, row])).toEqual([
+      ["idel-command", 1], ["idel-reply", 2], ["idel-command", 6], ["idel-reply", 7], ["idel-command", 8],
+    ]);
+    expect(terminalRecords(rows, "Terminal 1")[0].detail).toBe("Terminal 1 · line 2");
+  });
+
+  it("lists saved questions and answers newest first", () => {
+    const turns = ["a", "b"].map((question) => ({ createdAt: 1e12, question, answer: question === "a" ? "yes" : "" }));
+    expect(turnRecords(turns).map(({ text }) => text)).toEqual(["b", "a", "yes"]);
+  });
+});
+
+describe("saved things", () => {
+  it("keeps workflows by name and survives bad storage", () => {
+    const saved = JSON.stringify([{ name: "z", command: "a.b", createdAt: "x" }, { name: "a", command: "c.d", createdAt: "x" }, { name: 4 }, null]);
+    expect(readWorkflows(saved).map(({ name }) => name)).toEqual(["a", "z"]);
+    for (const bad of [null, "", "{", "{}"]) expect(readWorkflows(bad)).toEqual([]);
+    const replaced = withWorkflow(readWorkflows(saved), "a", "e.f");
+    expect(replaced.map(({ name, command }) => `${name} ${command}`)).toEqual(["z a.b", "a e.f"]);
+    expect(withoutWorkflow(replaced, "z").map(({ name }) => name)).toEqual(["a"]);
+  });
+
+  it("keeps only picks that still have a turn", () => {
+    expect(readPicks('["b","gone"]', [{ id: "a" }, { id: "b" }])).toEqual(["b"]);
+    for (const bad of [null, "{", "{}"]) expect(readPicks(bad, [{ id: "a" }])).toEqual([]);
+  });
+
+  it("sorts a registry and writes a plan as one line", () => {
+    const entry = (category, id) => ({ category, id });
+    expect(sortRegistry([entry("b", "x"), entry("a", "z"), entry("a", "y")]).map(({ id }) => id)).toEqual(["y", "z", "x"]);
+    expect(planLine({ command: "ls", argv: ["-la", "."] })).toBe("ls -la .");
+    expect(planLine({ command: "@node", describe: "read a file" })).toBe("read a file");
+    expect(planLine(undefined)).toBe("");
+  });
+});
+
+describe("redaction", () => {
+  it("hides keys, tokens and passwords", () => {
+    const key = `-----BEGIN RSA PRIVATE KEY-----\nabc\n-----END RSA PRIVATE KEY-----`;
+    expect(redactSecrets(`a ${key} b`)).toBe("a [hidden private key] b");
+    expect(redactSecrets(`Authorization: Bearer ${"a".repeat(20)}`)).toBe("Authorization: Bearer [hidden]");
+    expect(redactSecrets(`sk-${"a".repeat(20)} ghp_${"b".repeat(20)}`)).toBe("[hidden token] [hidden token]");
+    expect(redactSecrets('OPENAI_API_KEY=abc DB_PASSWORD="two words" path=x')).toBe('OPENAI_API_KEY=[hidden] DB_PASSWORD="[hidden]" path=x');
+  });
+
+  it("hides the words a person adds, as plain text", () => {
+    expect(redactSecrets("a.b axb acme", "a.b, acme")).toBe("[hidden] axb [hidden]");
   });
 });

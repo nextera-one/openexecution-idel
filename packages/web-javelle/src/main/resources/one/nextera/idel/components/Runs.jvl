@@ -1,0 +1,3 @@
+<template>
+  <span v-for="run in span.runs"><strong v-if="run.strong"><code v-if="run.code" data-jv-text="run.text"></code><em v-else-if="run.em">{{ run.text }}</em><span v-else>{{ run.text }}</span></strong><code v-else-if="run.code" data-jv-text="run.text"></code><em v-else-if="run.em">{{ run.text }}</em><span v-else>{{ run.text }}</span></span>
+</template>

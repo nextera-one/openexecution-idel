@@ -7,5 +7,6 @@
   <div class="welcome-actions">
     <j-button data-jvl-on-click="starter('list.folder name=.')">Try a safe command</j-button>
     <j-button data-jvl-on-click="starter('create.file name=hello.txt')">Fill a write command</j-button>
+    <j-button id="welcome-ask" data-jvl-on-click="startAsking">Ask AI</j-button>
   </div>
 </template>

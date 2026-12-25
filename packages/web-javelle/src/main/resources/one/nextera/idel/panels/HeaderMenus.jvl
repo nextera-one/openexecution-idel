@@ -1,0 +1,65 @@
+<template>
+  <div data-jv-component="header-menus" class="panel-slot">
+    <j-dialog v-if="open == 'appearance'" id="appearance-menu-dialog" class="menu-cover" role="dialog" aria-modal="true" aria-label="Terminal appearance" data-jvl-on-dismiss="close">
+      <j-dialog-panel class="header-menu-dialog">
+        <div class="header-menu-panel appearance-panel">
+          <section>
+            <span class="header-menu-label">Theme</span>
+            <j-component src="one/nextera/idel/components/Choice.jvl" setting="theme" label="Theme" look="theme-toggle"></j-component>
+          </section>
+          <section>
+            <span class="header-menu-label">Accent</span>
+            <j-component src="one/nextera/idel/components/Choice.jvl" setting="palette" label="Accent palette" look="palette-controls"></j-component>
+          </section>
+        </div>
+      </j-dialog-panel>
+    </j-dialog>
+    <j-dialog v-if="open == 'actions'" id="actions-menu-dialog" class="menu-cover" role="dialog" aria-modal="true" aria-label="Menu" data-jvl-on-dismiss="close">
+      <j-dialog-panel class="header-menu-dialog">
+        <div class="header-menu-panel actions-panel">
+          <j-button v-for="item in actions" :key="item.panel" :id="item.id" class="term-tool-btn" :title="item.title" :disabled="item.panel == 'shell-sessions' ? !session.nativeAvailable : false" data-jvl-on-click="go(item.panel)">{{ item.name }}</j-button>
+        </div>
+      </j-dialog-panel>
+    </j-dialog>
+  </div>
+</template>
+
+<code lang="java">
+import io.javelle.plugins.nativebridge.Json;
+import one.nextera.idel.components.npm.page.PageApi;
+
+/** The appearance and actions menus of the header, each under its button. */
+@Component("header-menus")
+public final class HeaderMenus {
+  @State private String open = "";
+  @State private List<Json> actions = [
+    { "panel": "search", "id": "search-open", "name": "Search", "title": "Open advanced search" },
+    { "panel": "palette", "id": "palette-open", "name": "Palette", "title": "Open command palette" },
+    { "panel": "workflows", "id": "workflow-open", "name": "Workflows", "title": "Open saved workflows" },
+    { "panel": "shell-sessions", "id": "native-sessions-open", "name": "Shells", "title": "Manage native shell sessions" },
+    { "panel": "dictionary", "id": "dictionary-open", "name": "Dictionary", "title": "Open command dictionary" },
+    { "panel": "knowledge", "id": "knowledge-open", "name": "Knowledge", "title": "Open command knowledge base" },
+    { "panel": "policy", "id": "policy-open", "name": "Policy Studio", "title": "Simulate policy without executing" },
+    { "panel": "setup", "id": "setup-open", "name": "Setup", "title": "Open setup checklist" },
+    { "panel": "preferences", "id": "preferences-open", "name": "Preferences", "title": "Preferences" }
+  ];
+
+  @Computed private Json session() { return Stores.use("session").get(); }
+
+  @OnMounted
+  public void begin() {
+    Composables.useEventBus("idel.menu").on(event -> {
+      open = event.menu;
+      if (open == "") { return; }
+      PageApi.placeBelow(event.menu + "-menu-dialog", event.menu + "-menu-open");
+    });
+  }
+
+  public void close() { Composables.useEventBus("idel.menu").emit({ "menu": "" }); }
+
+  public void go(String panel) {
+    close();
+    Composables.useEventBus("idel.open").emit({ "panel": panel });
+  }
+}
+</code>

@@ -2,7 +2,7 @@
 
 import { clipboardCopyBlocked, flashButton, showClipboardBlocked } from "./clipboard.js";
 import { $ } from "./dom.js";
-import { escapeRegExp } from "../text/markdown.js";
+import { redactSecrets } from "../text/redact.js";
 import { nativeTerminalBufferText } from "./native-terminal.js";
 import { activeOutput, tabForOutput } from "./tabs.js";
 
@@ -59,7 +59,7 @@ async function exportScreenshot(action) {
     flashButton(action === "copy" ? screenshotCopy : screenshotDownload, "Empty");
     return;
   }
-  const redacted = screenshotRedact?.checked ? redactScreenshotText(text) : text;
+  const redacted = screenshotRedact?.checked ? redactSecrets(text, screenshotRedactText?.value) : text;
   const canvas = renderTextScreenshot(output, redacted, screenshotScope);
   if (action === "copy") {
     if (clipboardCopyBlocked()) {
@@ -106,27 +106,6 @@ function textFromTerminalLine(node) {
   const clone = node.cloneNode(true);
   for (const action of clone.querySelectorAll(".line-actions")) action.remove();
   return clone.textContent.trimEnd();
-}
-
-function redactScreenshotText(text) {
-  let next = text
-    .replace(/-----BEGIN [^-]+ PRIVATE KEY-----[\s\S]*?-----END [^-]+ PRIVATE KEY-----/g, "[hidden private key]")
-    .replace(/\b(Bearer\s+)[A-Za-z0-9._~+/=-]{12,}/g, "$1[hidden]")
-    .replace(/\b(sk-[A-Za-z0-9_-]{16,})\b/g, "[hidden token]")
-    .replace(/\b(gh[pousr]_[A-Za-z0-9_]{16,})\b/g, "[hidden token]")
-    .replace(/\b([A-Z0-9_]*(?:API[_-]?KEY|TOKEN|SECRET|PASSWORD|PASS)[A-Z0-9_]*)\s*=\s*([^\s"'`]+)/gi, "$1=[hidden]")
-    .replace(/\b([A-Z0-9_]*(?:API[_-]?KEY|TOKEN|SECRET|PASSWORD|PASS)[A-Z0-9_]*)\s*=\s*["'`]([^"'`]+)["'`]/gi, "$1=\"[hidden]\"");
-  for (const term of customRedactionTerms()) {
-    next = next.replace(new RegExp(escapeRegExp(term), "g"), "[hidden]");
-  }
-  return next;
-}
-
-function customRedactionTerms() {
-  return String(screenshotRedactText?.value ?? "")
-    .split(/[\n,]/)
-    .map((value) => value.trim())
-    .filter(Boolean);
 }
 
 function renderTextScreenshot(output, text, scope) {

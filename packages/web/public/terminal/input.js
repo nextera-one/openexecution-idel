@@ -11,6 +11,7 @@ import {
   isBatchLine,
   isEditorCommand,
   isSingleLocalClearCommand,
+  isWorkflowCommand,
   multilineCommands,
   parseLearnCommand,
 } from "../text/command-line.js";
@@ -32,7 +33,7 @@ import { runIdel, runMultilineBatch } from "./run.js";
 import { shared } from "./state.js";
 import { acceptGhost, expandShorthand, scheduleSuggestions, showNextCommands, suggestWithAi } from "./suggestions.js";
 import { activeInputHistoryTab, activeTab, activeTerminalTab, createTerminalTab, switchTab } from "./tabs.js";
-import { handleWorkflowCommand, isWorkflowCommand } from "./workflows.js";
+import { handleWorkflowCommand } from "./workflows.js";
 
 const welcomeAsk = $("welcome-ask");
 const promptEl = $("prompt");

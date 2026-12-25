@@ -1,0 +1,107 @@
+<template>
+  <div data-jv-component="knowledge" class="panel-slot">
+    <j-dialog v-if="open" id="knowledge-dialog" class="panel-cover" role="dialog" aria-modal="true" aria-labelledby="knowledge-title" data-jvl-on-dismiss="close">
+      <j-dialog-panel class="knowledge-dialog">
+        <div class="knowledge-panel">
+          <div class="preferences-head">
+            <div>
+              <h2 id="knowledge-title">Knowledge Base</h2>
+              <p><span id="knowledge-platform">{{ system }}</span> guidance for batch, wait, native, elevation, and packages</p>
+            </div>
+            <j-button class="icon-btn" title="Close" aria-label="Close knowledge base" data-jvl-on-click="close">x</j-button>
+          </div>
+          <section class="knowledge-body">
+            <article class="knowledge-section">
+              <h3>Batch Commands</h3>
+              <p>Use top-level <code>&amp;&amp;</code> to run IDEL commands one after another. The next step starts only after the previous step succeeds.</p>
+              <pre><code id="knowledge-batch-example" data-jv-text="batchExample"></code></pre>
+              <p class="knowledge-note">Turn on the Batch input toggle for multiple lines, then use Ctrl+Enter to run. A native line that starts with <code>!</code> is kept as one shell command, so <code>&amp;&amp;</code> inside it belongs to the shell.</p>
+            </article>
+            <article class="knowledge-section">
+              <h3>Wait Between Steps</h3>
+              <p>Use <code>wait.time</code> when a batch needs a short pause before the next command reads a file, checks a log, or talks to a service.</p>
+              <pre><code data-jv-text="examples.wait"></code></pre>
+              <pre><code>create.file name=ready.txt &amp;&amp; wait.time ms=500 &amp;&amp; read.file name=ready.txt</code></pre>
+            </article>
+            <article class="knowledge-section">
+              <h3>Typing Less</h3>
+              <p>Grey text suggests a command from your own history; press <kbd>→</kbd> to accept it. <kbd>Tab</kbd> expands familiar names, and on an empty line lists what you usually run next.</p>
+              <pre><code>touch notes.md
+mkdir docs
+cr.fi docs/index.md</code></pre>
+              <p class="knowledge-note"><strong>Next?</strong>, or <code>?</code> alone, asks your AI provider. It gets your last 20 commands with secrets removed, and no output. Suggestions are typed for you, never run.</p>
+            </article>
+            <article class="knowledge-section">
+              <h3>Native Passthrough</h3>
+              <p>Use <code>!</code> when you need a real OS command that IDEL does not model yet. It is still risk-scanned, policy-checked, and logged, but it is less structured than a native IDEL command.</p>
+              <pre><code data-jv-text="'! ' + examples.shell"></code></pre>
+              <pre><code data-jv-text="quotedExample"></code></pre>
+              <p class="knowledge-note">The quoted form is accepted for convenience. IDEL sends both examples to the shell as <code data-jv-text="examples.shell"></code>.</p>
+              <pre><code data-jv-text="examples.shell"></code></pre>
+              <p class="knowledge-note">For interactive commands, open a <code>sh</code> tab. Native shell tabs send Tab, arrows, Ctrl+C, and password prompts directly to the OS shell.</p>
+            </article>
+            <article class="knowledge-section">
+              <h3 id="knowledge-package-title">{{ examples.packageTitle }}</h3>
+              <p>Package-manager commands should be explicit because search, install, remove, upgrade, and source edits have very different risks. Prefer curated IDEL commands when available; use <code>!</code> for one-off native work.</p>
+              <pre><code id="knowledge-package-examples" data-jv-text="examples.packages"></code></pre>
+              <p class="knowledge-note">{{ examples.packageNote }}</p>
+            </article>
+            <article class="knowledge-section">
+              <h3>Clear Scrollback</h3>
+              <p>Clear commands affect only the visible rows in the active terminal tab. They do not delete files, audit logs, or command history.</p>
+              <pre><code>clear.all
+clear.last limit=10
+clear.first limit=5
+clear.range from=2 to=8</code></pre>
+              <p class="knowledge-note"><code>clear.range</code> uses 1-based row numbers and includes both ends of the range.</p>
+            </article>
+            <article class="knowledge-section">
+              <h3>Learning CLIs</h3>
+              <p><code>learn.cli</code> drafts commands from help text. Some tools, like <code>apt</code>, expose broad subcommands without enough safe parameter detail, so learning may produce no accepted definitions.</p>
+              <pre><code>learn.cli cli=git write=true
+learn.cli cli=apt</code></pre>
+              <p class="knowledge-note">Good apt mappings should be curated, for example <code>search.apt.package</code>, <code>show.apt.package</code>, <code>update.apt.index</code>, and <code>install.apt.package</code>, each with its own risk and approval rules.</p>
+            </article>
+          </section>
+        </div>
+      </j-dialog-panel>
+    </j-dialog>
+  </div>
+</template>
+
+<code lang="java">
+import io.javelle.plugins.nativebridge.Json;
+import one.nextera.idel.components.npm.text.TextApi;
+
+/** Short guides, with examples for the operating system of the server. */
+@Component("knowledge")
+public final class Knowledge {
+  @State private boolean open = false;
+
+  @Computed private Json session() { return Stores.use("session").get(); }
+
+  @Computed private String system() { return TextApi.platformLabel(session().platform); }
+
+  @Computed private Json examples() { return TextApi.platformExamples(session().platform); }
+
+  @Computed private String quotedExample() { return "! \"" + examples().shell + "\""; }
+
+  @Computed private String batchExample() {
+    return session().batch
+        ? "create.folder name=demo\ncreate.file name=demo/readme.md\nread.file name=demo/readme.md"
+        : "create.folder name=demo && create.file name=demo/readme.md && read.file name=demo/readme.md";
+  }
+
+  @OnMounted
+  public void begin() {
+    Composables.useEventBus("idel.open").on(event -> {
+      if (event.panel == "knowledge") { open = true; }
+    });
+  }
+
+  public void close() {
+    open = false;
+    Composables.useEventBus("idel.focus").emit({});
+  }
+}
+</code>

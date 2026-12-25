@@ -1,0 +1,94 @@
+<template>
+  <div data-jv-component="ask-context" class="panel-slot">
+    <j-dialog v-if="open" id="ask-context-dialog" class="panel-cover" role="dialog" aria-modal="true" aria-labelledby="ask-context-title" data-jvl-on-dismiss="close">
+      <j-dialog-panel class="ask-context-dialog">
+        <div class="ask-context-panel">
+          <div class="preferences-head">
+            <div>
+              <h2 id="ask-context-title">Ask AI Context</h2>
+              <p>Pick prior questions and answers to send with the next request</p>
+            </div>
+            <j-button class="icon-btn" title="Close" aria-label="Close Ask AI context" data-jvl-on-click="close">x</j-button>
+          </div>
+          <div class="ask-context-toolbar">
+            <j-button class="editor-btn" id="ask-context-select-all" data-jvl-on-click="pickAll">Select All</j-button>
+            <j-button class="editor-btn" id="ask-context-clear" data-jvl-on-click="pickNone">Clear</j-button>
+            <j-button class="editor-btn" id="ask-context-clear-memory" data-jvl-on-click="forget">Delete Saved</j-button>
+          </div>
+          <div class="ask-context-list" id="ask-context-list">
+            <div v-for="turn in turns" :key="turn.id" class="ask-context-item">
+              <j-button role="checkbox" class="ask-context-check" :aria-checked="picked.contains(turn.id) ? 'true' : 'false'" :aria-label="turn.question" data-jvl-on-click="flip(turn.id)">{{ picked.contains(turn.id) ? '✓' : '' }}</j-button>
+              <span class="ask-context-item-body" data-jvl-on-click="flip(turn.id)">
+                <span class="ask-context-item-head">{{ TextApi.turnTime(turn) }} · {{ turn.question }}</span>
+                <small>{{ TextApi.turnSummary(turn) }}</small>
+              </span>
+            </div>
+          </div>
+          <div v-if="turns.size() == 0" class="ask-context-empty" id="ask-context-empty">No Ask AI conversation saved yet.</div>
+          <div class="ask-context-actions">
+            <span id="ask-context-dialog-count">{{ picked.size() }} selected · {{ turns.size() }} saved</span>
+            <j-button class="editor-btn" id="ask-context-apply" data-jvl-on-click="close">Done</j-button>
+          </div>
+        </div>
+      </j-dialog-panel>
+    </j-dialog>
+  </div>
+</template>
+
+<code lang="java">
+import io.javelle.plugins.nativebridge.Json;
+import one.nextera.idel.components.npm.text.TextApi;
+
+/** Which earlier questions and answers go along with the next one. */
+@Component("ask-context")
+public final class AskContext {
+  @State private boolean open = false;
+
+  /** Newest first. */
+  @Computed private List<Json> turns() {
+    List<Json> newest = [];
+    for (Json turn : Stores.use("settings").get().get("ask.transcript")) { newest.add(0, turn); }
+    return newest;
+  }
+
+  @Computed private List<String> picked() { return Stores.use("settings").get().get("ask.contextSelected"); }
+
+  @OnMounted
+  public void begin() {
+    Composables.useEventBus("idel.open").on(event -> {
+      if (event.panel == "ask-context") { open = true; }
+    });
+  }
+
+  public void close() { open = false; }
+
+  public void keep(String name, Json value) { Composables.useEventBus("idel.set").emit({ "name": name, "value": value }); }
+
+  public void flip(String id) {
+    List<String> next = [];
+    for (String other : picked()) {
+      if (other != id) { next.add(other); }
+    }
+    if (!picked().contains(id)) { next.add(id); }
+    keep("ask.contextSelected", next);
+  }
+
+  public void pickAll() {
+    List<String> all = [];
+    for (Json turn : turns()) { all.add(turn.id); }
+    keep("ask.contextSelected", all);
+    keep("ask.contextMode", "selected");
+  }
+
+  public void pickNone() {
+    keep("ask.contextSelected", []);
+    keep("ask.contextMode", "selected");
+  }
+
+  public void forget() {
+    keep("ask.transcript", []);
+    keep("ask.contextSelected", []);
+    keep("ask.contextMode", "none");
+  }
+}
+</code>

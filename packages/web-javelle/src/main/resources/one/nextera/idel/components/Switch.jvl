@@ -1,0 +1,23 @@
+<template>
+  <span data-jv-component="switch" class="switch-slot">
+    <j-button :id="id" class="switch" role="switch" :title="label" :aria-label="label" :aria-checked="value ? 'true' : 'false'" data-jvl-on-click="flip"><span aria-hidden="true"></span></j-button>
+  </span>
+</template>
+
+<code lang="java">
+import io.javelle.plugins.nativebridge.Json;
+
+/** One setting that is on or off. */
+@Component("switch")
+public final class Switch {
+  @Prop private String setting;
+  @Prop private String label;
+  @Prop private String id;
+
+  @Computed private boolean value() { return Stores.use("settings").get().get(setting); }
+
+  public void flip() {
+    Composables.useEventBus("idel.set").emit({ "name": setting, "value": !value() });
+  }
+}
+</code>

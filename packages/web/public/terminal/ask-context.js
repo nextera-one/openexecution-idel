@@ -3,6 +3,7 @@
 import {
   keepTurns,
   newTurn,
+  readPicks,
   readTurns,
   requestWithTurns,
   turnSummary,
@@ -29,14 +30,8 @@ let askContextSelected = new Set();
 export function loadAskContextState() {
   const modeValue = storageGet(ASK_CONTEXT_MODE_KEY);
   askContextMode = ASK_CONTEXT_MODES.has(modeValue) ? modeValue : "none";
-  try {
-    const ids = JSON.parse(storageGet(ASK_CONTEXT_SELECTED_KEY) || "[]");
-    askContextSelected = new Set(Array.isArray(ids) ? ids.map(String) : []);
-  } catch {
-    askContextSelected = new Set();
-  }
   shared.askTranscript = readTurns(storageGet(ASK_TRANSCRIPT_KEY));
-  pruneAskContextSelection();
+  askContextSelected = new Set(readPicks(storageGet(ASK_CONTEXT_SELECTED_KEY), shared.askTranscript));
   syncAskContextUi();
 }
 
@@ -107,7 +102,6 @@ export function askContextTurnsForRequest(intent) {
 }
 
 export const buildAskIntentWithContext = requestWithTurns;
-export const formatAskTurnTime = turnTime;
 
 export function openAskContextDialog() {
   renderAskContextDialog();

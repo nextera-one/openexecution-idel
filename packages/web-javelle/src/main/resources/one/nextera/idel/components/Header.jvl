@@ -1,0 +1,51 @@
+<template>
+  <header class="term-bar" data-jv-component="header">
+    <a href="/" class="brand small">OpenExecution<span class="brand-dot">·</span>IDEL</a>
+    <span id="status" :class="'term-status ' + (session.online ? 'online' : 'offline')" :title="session.server">{{ session.status }}</span>
+    <j-button v-if="desktop" id="desktop-workspace" class="term-tool-btn" title="Choose workspace and restart IDEL" :disabled="choosing" data-jvl-on-click="chooseWorkspace">Workspace…</j-button>
+    <j-button id="connect-open" class="term-tool-btn" title="Connect to an IDEL server" data-jvl-on-click="connect">Connect</j-button>
+    <span class="term-modes">
+      <j-button id="mode-idel" :class="session.mode == 'idel' ? 'mode-btn active' : 'mode-btn'" title="Type IDEL commands" data-jvl-on-click="mode('idel')">IDEL</j-button>
+      <j-button id="mode-ask" :class="'mode-btn' + (session.mode == 'ask' ? ' active' : '') + (session.aiAvailable ? '' : ' unavailable')" :aria-label="session.aiAvailable ? 'Ask AI' : 'Set up Ask AI'" :title="session.aiAvailable ? 'Ask AI in natural language' : 'Ask AI is not set up. Click for setup instructions.'" data-jvl-on-click="mode('ask')">Ask AI</j-button>
+    </span>
+    <j-button id="appearance-menu-open" class="term-tool-btn header-menu-trigger color-summary" title="Terminal appearance" aria-haspopup="dialog" :aria-expanded="opened == 'appearance' ? 'true' : 'false'" data-jvl-on-click="menu('appearance')"><span id="palette-selected-swatch" :class="'selected-palette-swatch palette-' + palette" aria-hidden="true"></span><span id="palette-selected">{{ palette.substring(0, 1).toUpperCase() + palette.substring(1) }}</span></j-button>
+    <j-button id="actions-menu-open" class="term-tool-btn header-menu-trigger" title="Open menu" aria-haspopup="dialog" :aria-expanded="opened == 'actions' ? 'true' : 'false'" data-jvl-on-click="menu('actions')">Menu</j-button>
+  </header>
+</template>
+
+<code lang="java">
+import io.javelle.plugins.nativebridge.Json;
+import one.nextera.idel.components.npm.desktop.DesktopApi;
+
+/** Server status, connecting, the two modes, and the menus. */
+@Component("header")
+public final class Header {
+  @State private boolean desktop = DesktopApi.present();
+  @State private boolean choosing = false;
+  /** The menu that is open. */
+  @State private String opened = "";
+
+  @Computed private Json session() { return Stores.use("session").get(); }
+
+  @Computed private String palette() { return Stores.use("settings").get().get("palette"); }
+
+  @OnMounted
+  public void begin() {
+    Composables.useEventBus("idel.menu").on(event -> { opened = event.menu; });
+  }
+
+  public void connect() { Composables.useEventBus("idel.open").emit({ "panel": "connect" }); }
+
+  public void mode(String mode) { Composables.useEventBus("idel.mode").emit({ "mode": mode }); }
+
+  public void menu(String menu) { Composables.useEventBus("idel.menu").emit({ "menu": menu }); }
+
+  public void chooseWorkspace() {
+    choosing = true;
+    DesktopApi.chooseWorkspace(chosen -> {
+      choosing = false;
+      if (!chosen) { Composables.useEventBus("idel.line").emit({ "text": "Could not open workspace selection. Restart IDEL and try again.", "cls": "err" }); }
+    });
+  }
+}
+</code>

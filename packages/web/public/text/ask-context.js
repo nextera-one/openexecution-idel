@@ -41,6 +41,17 @@ export function readTurns(json) {
   return keepTurns(Array.isArray(saved) ? saved : []);
 }
 
+/** The ids in saved JSON text that belong to one of the turns. */
+export function readPicks(json, turns) {
+  let saved = [];
+  try {
+    saved = JSON.parse(json || "[]");
+  } catch {
+    /* nothing usable was saved */
+  }
+  return turns.map(({ id }) => id).filter((id) => Array.isArray(saved) && saved.includes(id));
+}
+
 export function keepTurns(turns) {
   return turns
     .filter((turn) => turn && turn.id && String(turn.question ?? "").trim())

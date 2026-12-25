@@ -1,0 +1,193 @@
+<template>
+  <div data-jv-component="ai-setup" class="panel-slot">
+    <j-dialog v-if="open" id="claude-setup-dialog" class="panel-cover" role="dialog" aria-modal="true" aria-labelledby="claude-setup-title" data-jvl-on-dismiss="close">
+      <j-dialog-panel class="claude-setup-dialog">
+        <div class="preferences-panel">
+          <div class="preferences-head">
+            <div>
+              <h2 id="claude-setup-title">Set Up Ask AI</h2>
+              <p id="claude-setup-status" aria-live="polite">{{ note }}</p>
+            </div>
+            <j-button class="icon-btn" title="Close" aria-label="Close setup guide" data-jvl-on-click="close">x</j-button>
+          </div>
+          <section class="setup-body">
+            <p>Ask AI runs inside the local <code>idel serve</code> process. Keys entered below cross only the authenticated loopback connection, then remain in that host process for this session.</p>
+            <div class="setup-option">
+              <strong>Provider catalog</strong>
+              <span>Choose among the providers configured when this server started:</span>
+              <div class="ai-provider-picker">
+                <span>Provider for new Ask AI requests</span>
+                <j-select id="ai-provider-select" aria-label="Ask AI provider" :disabled="session.aiProviders.size() == 0" v-model="provider" data-jvl-on-change="choose">
+                  <j-option v-if="session.aiProviders.size() == 0" value="">No configured provider</j-option>
+                  <j-option v-for="id in session.aiProviders" :key="id" :value="id">{{ TextApi.providerLabel(id) }}</j-option>
+                </j-select>
+              </div>
+              <ul class="ai-provider-list">
+                <li v-for="item in catalog" :key="item.name" :class="item.state == 'Selected' || item.state == 'Ready' ? 'configured' : ''"><span>{{ item.name }}</span><em>{{ item.state }}</em></li>
+              </ul>
+            </div>
+            <div class="setup-option">
+              <strong>Use Claude Code</strong>
+              <span>Install Claude Code so <code>claude</code> is on PATH, then authenticate once:</span>
+              <pre><code>claude login</code></pre>
+            </div>
+            <div class="setup-option">
+              <strong>Connect an API provider</strong>
+              <span>The key is sent over the authenticated local connection, kept only in the running IDEL host, and cleared from this form immediately.</span>
+              <div class="ai-key-form" id="ai-key-form" role="group" aria-label="Connect an API provider">
+                <div class="ai-key-field">
+                  <span>Provider</span>
+                  <j-select id="ai-key-provider" aria-label="API key provider" v-model="keyProvider">
+                    <j-option value="openai">ChatGPT / OpenAI</j-option>
+                    <j-option value="api">Claude API</j-option>
+                    <j-option value="gemini">Google Gemini</j-option>
+                  </j-select>
+                </div>
+                <div class="ai-key-field">
+                  <span>API key</span>
+                  <span class="ai-secret-field">
+                    <j-input id="ai-api-key" :type="keyShown ? 'text' : 'password'" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="4096" placeholder="Paste API key" aria-label="API key" aria-describedby="ai-key-privacy" v-model="key" data-jvl-on-keydown="enter($event)"></j-input>
+                    <j-button class="editor-btn ai-key-visibility" id="ai-key-visibility" aria-controls="ai-api-key" :aria-pressed="keyShown ? 'true' : 'false'" data-jvl-on-click="flipKey">{{ keyShown ? 'Hide' : 'Show' }}</j-button>
+                  </span>
+                </div>
+                <small id="ai-key-privacy">Session only. The key is never returned by the API or written to IDEL storage.</small>
+                <j-button class="editor-btn ai-key-connect" id="ai-key-connect" :disabled="key.trim() == '' || busy" data-jvl-on-click="connect">{{ busy ? 'Connecting…' : 'Connect provider' }}</j-button>
+              </div>
+            </div>
+            <div class="setup-option">
+              <strong>Environment variable alternative</strong>
+              <span>Keys can still be provided before starting the desktop or UI:</span>
+              <pre><code>export ANTHROPIC_API_KEY=your_anthropic_key
+export OPENAI_API_KEY=your_openai_key
+export GEMINI_API_KEY=your_gemini_key
+
+# optional default: cli | api | openai | gemini
+export IDEL_AI_PROVIDER=openai</code></pre>
+            </div>
+            <p class="setup-note">Dialog-provided keys last until the IDEL host exits. Restart only when changing environment variables. Model overrides: <code>IDEL_OPENAI_MODEL</code> and <code>IDEL_GEMINI_MODEL</code>.</p>
+          </section>
+          <div class="setup-actions">
+            <j-button class="editor-btn" id="claude-setup-check" :disabled="checking" data-jvl-on-click="check">Check Again</j-button>
+          </div>
+        </div>
+      </j-dialog-panel>
+    </j-dialog>
+  </div>
+</template>
+
+<code lang="java">
+import io.javelle.plugins.nativebridge.Json;
+import one.nextera.idel.components.npm.server.ServerApi;
+import one.nextera.idel.components.npm.text.TextApi;
+
+/** Choosing an AI provider, or giving the running server a key for one. The key is never kept here. */
+@Component("ai-setup")
+public final class AiSetup {
+  @State private boolean open = false;
+  @State private boolean busy = false;
+  @State private boolean checking = false;
+  /** Ask AI was wanted, so go there once it works. */
+  @State private boolean thenAsk = false;
+  @State private String note = "";
+  @State private String provider = "";
+  @State private String keyProvider = "openai";
+  @State private String key = "";
+  @State private boolean keyShown = false;
+
+  @Computed private Json session() { return Stores.use("session").get(); }
+
+  @OnMounted
+  public void begin() {
+    Composables.useEventBus("idel.open").on(event -> {
+      if (event.panel == "ai-setup") {
+        thenAsk = event.thenAsk == true;
+        provider = session().aiProvider;
+        note = event.note ? event.note : provider != "" ? "Ready · " + TextApi.providerLabel(provider) : "Ask AI is not configured on this server.";
+        open = true;
+      }
+    });
+    Composables.useEventBus("idel.healthy").on(event -> { checked(); });
+  }
+
+  public void close() {
+    open = false;
+    forgetKey();
+    Composables.useEventBus("idel.focus").emit({});
+  }
+
+  public void forgetKey() {
+    key = "";
+    keyShown = false;
+  }
+
+  public void flipKey() { keyShown = !keyShown; }
+
+  @Computed private List<Json> catalog() {
+    List<Json> items = [];
+    for (Json known : [{ "id": "cli", "name": "Claude Code" }, { "id": "api", "name": "Claude API" }, { "id": "openai", "name": "ChatGPT / OpenAI" }, { "id": "gemini", "name": "Google Gemini" }]) {
+      items.add({ "name": known.name, "state": known.id == session().aiProvider ? "Selected" : session().aiProviders.contains(known.id) ? "Ready" : "Not configured" });
+    }
+    for (String planned : ["Microsoft Copilot", "Perplexity", "Mistral", "Grok", "Llama / local models"]) {
+      items.add({ "name": planned, "state": "Planned" });
+    }
+    return items;
+  }
+
+  public void choose() {
+    use(provider);
+    note = TextApi.providerLabel(provider) + " selected for new requests.";
+  }
+
+  public void use(String id) {
+    Json next = session();
+    next.aiProvider = id;
+    provider = id;
+    Stores.use("session").set(next);
+    LocalStorage.set("idel.ai.provider", id);
+  }
+
+  public void enter(Object event) {
+    if (event.key == "Enter") { connect(); }
+  }
+
+  public void connect() {
+    String secret = key.trim();
+    if (secret == "" || busy) { return; }
+    String wanted = keyProvider;
+    String label = TextApi.providerLabel(wanted);
+    busy = true;
+    forgetKey();
+    note = "Connecting " + label + " to this IDEL session…";
+    ServerApi.call("POST", "/api/agent/configure", { "provider": wanted, "apiKey": secret }, (status, data) -> {
+      busy = false;
+      if (status != 200) {
+        note = "Could not connect " + label + ": " + (data.error ? data.error : "HTTP " + status);
+        return;
+      }
+      Json next = session();
+      next.aiAvailable = true;
+      next.aiProviders = data.agentProviders;
+      use(wanted);
+      note = label + " connected for this session. The key will be verified on the first request.";
+    });
+  }
+
+  public void check() {
+    checking = true;
+    note = "Checking this IDEL server...";
+    Composables.useEventBus("idel.health").emit({});
+  }
+
+  /** The answer of the server to a check has arrived. */
+  public void checked() {
+    if (!checking) { return; }
+    checking = false;
+    if (!session().aiAvailable) {
+      note = "Still not configured. Restart after configuring Claude Code, Anthropic, OpenAI, or Gemini.";
+      return;
+    }
+    close();
+    if (thenAsk) { Composables.useEventBus("idel.mode").emit({ "mode": "ask" }); }
+  }
+}
+</code>

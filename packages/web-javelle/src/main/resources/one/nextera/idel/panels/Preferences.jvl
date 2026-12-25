@@ -1,0 +1,106 @@
+<template>
+  <div data-jv-component="preferences" class="panel-slot">
+    <j-dialog v-if="open" id="preferences-dialog" class="panel-cover" role="dialog" aria-modal="true" aria-labelledby="preferences-title" data-jvl-on-dismiss="close">
+      <j-dialog-panel class="preferences-dialog">
+        <div class="preferences-panel">
+          <div class="preferences-head">
+            <div>
+              <h2 id="preferences-title">Preferences</h2>
+              <p>Terminal settings</p>
+            </div>
+            <j-button class="icon-btn" title="Close" aria-label="Close preferences" data-jvl-on-click="close">x</j-button>
+          </div>
+
+          <section class="preference-row">
+            <div class="preference-copy"><span>Theme</span><small>Dark or light chrome</small></div>
+            <j-component src="one/nextera/idel/components/Choice.jvl" setting="theme" label="Theme preference" look="theme-toggle"></j-component>
+          </section>
+          <section class="preference-row">
+            <div class="preference-copy"><span>Palette</span><small>Accent color</small></div>
+            <j-component src="one/nextera/idel/components/Choice.jvl" setting="palette" label="Accent palette preference" look="palette-controls"></j-component>
+          </section>
+          <section class="preference-row">
+            <div class="preference-copy"><span>Font size</span><small>Terminal and editor text</small></div>
+            <j-component src="one/nextera/idel/components/Choice.jvl" setting="fontSize" label="Font size preference" look="theme-toggle"></j-component>
+          </section>
+          <section class="preference-row">
+            <div class="preference-copy"><span>Effects</span><small>Optional terminal atmosphere</small></div>
+            <j-component src="one/nextera/idel/components/Choice.jvl" setting="effect" label="Terminal effects preference" look="theme-toggle effect-toggle"></j-component>
+          </section>
+          <section class="preference-row">
+            <div class="preference-copy"><span>Block paste</span><small>Prevent clipboard text from entering terminal input</small></div>
+            <j-component src="one/nextera/idel/components/Switch.jvl" setting="blockPaste" id="pref-block-paste" label="Block paste into terminal input"></j-component>
+          </section>
+          <section class="preference-row">
+            <div class="preference-copy"><span>Block copy</span><small>Disable terminal copy actions and selection copy</small></div>
+            <j-component src="one/nextera/idel/components/Switch.jvl" setting="blockCopy" id="pref-block-copy" label="Block terminal copy actions"></j-component>
+          </section>
+          <section class="preference-row ask-context-row">
+            <div class="preference-copy"><span>Ask AI context</span><small>Send previous Q/A so Ask AI can continue the conversation</small></div>
+            <span class="ask-context-controls">
+              <j-component src="one/nextera/idel/components/Choice.jvl" setting="ask.contextMode" label="Ask AI context preference" look="theme-toggle ask-context-toggle"></j-component>
+              <j-button class="editor-btn ask-context-pick" id="ask-context-pick" :disabled="turns.size() == 0" data-jvl-on-click="pickTurns">Choose</j-button>
+              <span class="ask-context-count" id="ask-context-count">{{ contextCount }}</span>
+            </span>
+          </section>
+          <section class="preference-row auto-approve-row">
+            <div class="preference-copy"><span>Auto approve</span><small>Approve matching Ask AI commands after dry-run checks</small></div>
+            <j-component src="one/nextera/idel/components/Switch.jvl" setting="autoApprove.enabled" id="pref-auto-approve" label="Auto approve matching Ask AI real-run requests"></j-component>
+          </section>
+          <section class="preference-row auto-approve-rules">
+            <div class="preference-copy"><span>Auto approve rules</span><small>Command globs, one per line. The max risk still applies.</small></div>
+            <div class="auto-approve-controls">
+              <j-component src="one/nextera/idel/components/Choice.jvl" setting="autoApprove.maxRisk" label="Auto approve maximum risk" look="theme-toggle auto-approve-risk-toggle"></j-component>
+              <j-textarea id="pref-auto-approve-patterns" class="auto-approve-patterns" rows="4" spellcheck="false" autocomplete="off" aria-label="Auto approve command patterns" v-model="patterns" data-jvl-on-input="keepPatterns"></j-textarea>
+            </div>
+          </section>
+          <section class="preference-row">
+            <div class="preference-copy"><span>Audit panel</span><small>Recent command log</small></div>
+            <j-component src="one/nextera/idel/components/Switch.jvl" setting="showLogs" id="pref-show-logs" label="Show audit panel"></j-component>
+          </section>
+        </div>
+      </j-dialog-panel>
+    </j-dialog>
+  </div>
+</template>
+
+<code lang="java">
+import io.javelle.plugins.nativebridge.Json;
+
+/** Appearance, privacy, and AI preferences. */
+@Component("preferences")
+public final class Preferences {
+  @State private boolean open = false;
+  @State private String patterns = "";
+
+  @Computed private Json settings() { return Stores.use("settings").get(); }
+
+  @Computed private List<Json> turns() { return settings().get("ask.transcript"); }
+
+  @Computed private String contextCount() {
+    List<String> picked = settings().get("ask.contextSelected");
+    return settings().get("ask.contextMode") == "selected" ? picked.size() + " picked" : turns().size() + " saved";
+  }
+
+  @OnMounted
+  public void begin() {
+    Composables.useEventBus("idel.open").on(event -> {
+      if (event.panel == "preferences") {
+        patterns = settings().get("autoApprove.patterns");
+        open = true;
+      }
+    });
+  }
+
+  public void close() {
+    open = false;
+    Composables.useEventBus("idel.focus").emit({});
+  }
+
+  public void keepPatterns() {
+    Composables.useEventBus("idel.set").emit({ "name": "autoApprove.patterns", "value": patterns });
+  }
+
+  public void pickTurns() { Composables.useEventBus("idel.open").emit({ "panel": "ask-context" }); }
+}
+</code>

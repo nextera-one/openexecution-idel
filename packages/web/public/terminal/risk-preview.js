@@ -1,14 +1,12 @@
 // Live risk level for the command being typed. Nothing runs.
 
 import { apiFetch } from "./api.js";
-import { isSingleLocalClearCommand, parseLearnCommand } from "../text/command-line.js";
+import { isSingleLocalClearCommand, isWorkflowCommand, parseLearnCommand, planLine } from "../text/command-line.js";
 import { idelPromptSegment } from "./completion.js";
 import { $, form } from "./dom.js";
 import { currentInputSegment } from "./input.js";
-import { translateLine } from "./outcome.js";
 import { shared } from "./state.js";
 import { activeTab } from "./tabs.js";
-import { isWorkflowCommand } from "./workflows.js";
 
 const riskIndicator = $("risk-indicator");
 let riskPreviewTimer = 0;
@@ -140,7 +138,7 @@ function riskPreviewTitle(preview, prefix = "") {
   if (preview?.batch) parts.push(`${preview.commands?.length ?? 0} batch steps`);
   parts.push(`Risk: ${risk}`);
   parts.push(`Decision: ${String(action).replaceAll("_", " ")}`);
-  const translated = translateLine(preview);
+  const translated = planLine(preview.plan);
   if (translated) parts.push(`Translates to: ${translated}`);
   const firstFinding = preview?.risk?.findings?.[0];
   if (firstFinding) parts.push(`${firstFinding.code}: ${firstFinding.message}`);

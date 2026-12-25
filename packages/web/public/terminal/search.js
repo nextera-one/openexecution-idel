@@ -1,12 +1,10 @@
 // Search across terminals and AI answers.
 
-import { formatAskTurnTime } from "./ask-context.js";
 import { copyLineText } from "./clipboard.js";
-import { parseIdelLine } from "../text/command-line.js";
-import { searchRecords } from "../text/search.js";
+import { searchRecords, terminalRecords, turnRecords } from "../text/search.js";
 import { $ } from "./dom.js";
 import { focusActiveInput } from "./input.js";
-import { commandFromLineText, terminalLines } from "./output.js";
+import { terminalLines } from "./output.js";
 import { shared } from "./state.js";
 import { switchTab, tabs } from "./tabs.js";
 
@@ -130,118 +128,26 @@ function setSearchEmpty(text) {
 function collectSearchRecords() {
   return [
     ...collectTerminalSearchRecords(),
-    ...collectAskTranscriptSearchRecords(),
+    ...turnRecords(shared.askTranscript),
   ].filter((record) => searchScope === "all" || record.source === searchScope);
 }
 
-function collectAskTranscriptSearchRecords() {
-  const records = [];
-  for (const turn of shared.askTranscript.slice().reverse()) {
-    const detail = formatAskTurnTime(turn) || "saved AI memory";
-    if (turn.question) {
-      records.push({
-        source: "ai-prompt",
-        title: "AI prompt",
-        detail,
-        text: turn.question,
-      });
-    }
-    if (turn.answer) {
-      records.push({
-        source: "ai-answer",
-        title: "AI answer",
-        detail,
-        text: turn.answer,
-      });
-    }
-  }
-  return records;
-}
-
 function collectTerminalSearchRecords() {
-  const records = [];
-  for (const tab of tabs) {
-    if (tab.type !== "terminal") continue;
-    const lines = terminalLines(tab.pane);
-    let segment = "";
-    for (let i = 0; i < lines.length; i++) {
-      const node = lines[i];
-      const text = searchableLineText(node).trim();
-      if (!text) continue;
-      const classes = node.classList;
-
-      if (classes.contains("cmd")) {
-        const command = commandFromLineText(text);
-        const isAiCommand = text.startsWith("?") || isAskCommandText(command);
-        if (!text.startsWith("?")) {
-          records.push(searchRecord("idel-command", text, tab, node, i));
-        }
-        segment = isAiCommand ? "ai" : "idel";
-        continue;
-      }
-
-      const batchCommand = batchCommandFromLineText(text);
-      if (batchCommand) {
-        records.push(searchRecord("idel-command", text, tab, node, i));
-        segment = "idel";
-        continue;
-      }
-
-      if (classes.contains("ask")) {
-        segment = "ai";
-        continue;
-      }
-      if (classes.contains("ai-progress") || classes.contains("approval")) {
-        continue;
-      }
-      if (segment === "idel") records.push(searchRecord("idel-reply", text, tab, node, i));
-    }
-  }
-  return records;
+  return tabs.filter((tab) => tab.type === "terminal").flatMap((tab) => {
+    const nodes = terminalLines(tab.pane);
+    const rows = nodes.map((node) => ({ text: searchableLineText(node), kind: rowKind(node.classList) }));
+    return terminalRecords(rows, tab.title).map((record) => ({ ...record, tabId: tab.id, node: nodes[record.row] }));
+  });
 }
 
-function searchRecord(source, text, tab, node, index) {
-  return {
-    source,
-    title: searchSourceLabel(source),
-    detail: `${tab.title} · line ${index + 1}`,
-    text,
-    tabId: tab.id,
-    node,
-  };
+function rowKind(classes) {
+  if (classes.contains("ai-progress") || classes.contains("approval")) return "skip";
+  return classes.contains("cmd") ? "cmd" : classes.contains("ask") ? "ask" : "";
 }
 
 function searchableLineText(node) {
-  const body = Array.from(node.children ?? []).find((child) => child.classList?.contains("line-body"));
+  const body = Array.from(node.children).find((child) => child.classList.contains("line-body"));
   return String(body?.innerText || body?.textContent || node.innerText || node.textContent || "");
-}
-
-function isAskCommandText(command) {
-  if (!command) return false;
-  try {
-    return parseIdelLine(command).command === "ask.ai";
-  } catch {
-    return String(command).trim().startsWith("ask.ai");
-  }
-}
-
-function batchCommandFromLineText(text) {
-  return String(text ?? "").match(/^(?:nested\s+)?batch\s+\d+\/\d+>\s+(.+)$/i)?.[1]?.trim() ?? "";
-}
-
-function searchSourceLabel(source) {
-  switch (source) {
-    case "ai-prompt":
-      return "AI prompt";
-    case "ai-answer":
-      return "AI answer";
-    case "idel-command":
-      return "IDEL command";
-    case "idel-reply":
-      return "IDEL reply";
-    default:
-      return "Search result";
-  }
 }
 
 function renderSearchResult(result) {

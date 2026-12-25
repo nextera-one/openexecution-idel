@@ -1,3 +1,13 @@
 <template>
-  <span v-for="span in block.spans"><a v-if="span.href" :href="span.href" target="_blank" rel="noreferrer noopener"><span v-for="run in span.runs"><strong v-if="run.strong" data-jv-text="run.text"></strong><span v-else data-jv-text="run.text"></span></span></a></span>
+  <span data-jv-component="spans"><span v-for="span in spans"><a v-if="span.href" :href="span.href" target="_blank" rel="noreferrer noopener"><j-include src="one/nextera/idel/components/Runs.jvl"></j-include></a><span v-else><j-include src="one/nextera/idel/components/Runs.jvl"></j-include></span></span></span>
 </template>
+
+<code lang="java">
+import io.javelle.plugins.nativebridge.Json;
+
+/** Markdown text in its styles, with its links. */
+@Component("spans")
+public final class Spans {
+  @Prop private List<Json> spans;
+}
+</code>

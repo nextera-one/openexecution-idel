@@ -1,0 +1,194 @@
+<template>
+  <div data-jv-component="ask-ai" hidden></div>
+</template>
+
+<code lang="java">
+import io.javelle.plugins.nativebridge.Json;
+import one.nextera.idel.components.npm.server.ServerApi;
+import one.nextera.idel.components.npm.text.TextApi;
+
+/**
+ * Puts a question to the AI provider and passes on what comes back, as rows for
+ * the terminal it was asked in. Every real run waits on the server until it is
+ * approved here, by a person or by a rule that person has set.
+ */
+@Component("ask-ai")
+public final class AskAi {
+  /** The terminal the question came from. */
+  @State private String tab = "";
+  /** What is remembered of the question in hand: { id, question, answer, events }. */
+  @State private Json turn = null;
+  @State private boolean answered = false;
+  @State private int step = 0;
+  /** Rises with every question, so that the ticking for an older one stops. */
+  @State private int round = 0;
+  @State private List<String> steps = ["Reading request", "Preparing context", "Checking safe actions", "Waiting for response"];
+
+  @Computed private Json session() { return Stores.use("session").get(); }
+
+  @Computed private Json settings() { return Stores.use("settings").get(); }
+
+  @OnMounted
+  public void begin() {
+    Composables.useEventBus("idel.ask").on(event -> { ask(event.tab, event.intent, event.echo); });
+    Composables.useEventBus("idel.decision").on(event -> { decide(event.request, event.approve, event.rule); });
+  }
+
+  // What the terminal shows
+
+  public void line(String text, String cls) { Composables.useEventBus("idel.line").emit({ "tab": tab, "text": text, "cls": cls }); }
+
+  public void outcome(Json found) { Composables.useEventBus("idel.outcome").emit({ "tab": tab, "outcome": found }); }
+
+  /** The text beside the input box, and the detail in the terminal; no detail hides that row. */
+  public void progress(String text, String detail) {
+    Json next = session();
+    next.aiBusy = text != "";
+    next.aiText = text;
+    next.aiDetail = detail;
+    Stores.use("session").set(next);
+  }
+
+  public void tick(int asked) {
+    Timers.setTimeout(() -> {
+      if (asked != round || session().aiDetail == "") { return; }
+      step = (step + 1) % steps.size();
+      if (steps.contains(session().aiDetail)) { progress(session().aiText, steps.get(step)); }
+      tick(asked);
+    }, 1400);
+  }
+
+  // What is remembered
+
+  public void remember(Json next) {
+    turn = next;
+    List<Json> turns = [];
+    for (Json other : settings().get("ask.transcript")) {
+      if (other.id != next.id) { turns.add(other); }
+    }
+    turns.add(next);
+    Composables.useEventBus("idel.set").emit({ "name": "ask.transcript", "value": TextApi.keepTurns(turns) });
+  }
+
+  public void note(String text) { remember(TextApi.withEvent(turn, text)); }
+
+  // Asking
+
+  public void ask(String from, String intent, String echo) {
+    tab = from;
+    if (!session().aiAvailable) {
+      line(echo == "" ? "? " + intent : echo, echo == "" ? "ask" : "cmd");
+      line("Ask AI is not set up. Opened setup guide.", "err");
+      Composables.useEventBus("idel.open").emit({ "panel": "ai-setup", "thenAsk": true });
+      Composables.useEventBus("idel.finished").emit({ "tab": tab, "good": false });
+      return;
+    }
+    List<Json> context = TextApi.turnsToSend(settings().get("ask.transcript"), settings().get("ask.contextMode"), settings().get("ask.contextSelected"), intent);
+    Json request = { "intent": TextApi.requestWithTurns(intent, context), "allowReal": true };
+    if (session().aiProvider != "") { request.provider = session().aiProvider; }
+    remember(TextApi.newTurn(intent));
+    line(echo == "" ? "? " + intent : echo, echo == "" ? "ask" : "cmd");
+    if (context.size() > 0) {
+      note("Context sent: " + context.size() + " prior turn(s).");
+      line("↳ context: " + context.size() + " prior turn(s) sent", "muted");
+    }
+    answered = false;
+    step = 0;
+    round = round + 1;
+    progress("Asking AI", steps.get(0));
+    tick(round);
+    ServerApi.stream("/api/agent/stream", request, (event, data) -> { hear(event, data); });
+  }
+
+  public void hear(String event, Json data) {
+    if (event == "closed") {
+      progress("", "");
+      if (!answered) {
+        line("(no response — configure an Ask AI provider on the server)", "muted");
+        note("No response from agent.");
+      }
+      Composables.useEventBus("idel.finished").emit({ "tab": tab, "good": true });
+      return;
+    }
+    answered = true;
+    if (event == "text" && data.text != null && data.text.trim() != "") {
+      progress("Receiving answer", "");
+      Composables.useEventBus("idel.markdown").emit({ "tab": tab, "text": data.text.replaceAll("\\n+$", "") });
+      remember(TextApi.withAnswer(turn, data.text));
+    }
+    if (event == "proposed") {
+      progress(data.dryRun ? "Reviewing proposal" : "Running command", "");
+      line((data.dryRun ? "↳ proposed (dry-run): " : "↳ ran: ") + data.command, "muted");
+      note((data.dryRun ? "Proposed dry-run: " : "Ran: ") + data.command);
+      outcome(data.outcome);
+    }
+    if (event == "blocked") {
+      progress("Blocked by policy", "");
+      line("↳ BLOCKED: " + data.command, "err");
+      note("Blocked: " + data.command);
+      outcome(data.outcome);
+    }
+    if (event == "approval_request") { requestApproval(data); }
+    if (event == "needs_approval") {
+      progress("Approval declined", "");
+      line("↳ declined: " + data.command + " (dry-run result stands)", "muted");
+      note("Approval declined: " + data.command);
+    }
+    if (event == "tool_error") {
+      progress("Tool error", "");
+      line("↳ tool error (" + data.tool + "): " + data.message, "err");
+      note("Tool error (" + data.tool + "): " + data.message);
+    }
+    if (event == "error") { failed(data.error ? data.error : "unknown"); }
+  }
+
+  public void failed(String why) {
+    progress("Agent error", "");
+    if (why.contains("agent not configured")) {
+      Json next = session();
+      next.aiAvailable = false;
+      next.mode = "idel";
+      Stores.use("session").set(next);
+      Composables.useEventBus("idel.open").emit({ "panel": "ai-setup", "thenAsk": true, "note": why });
+    }
+    line("Agent error: " + why, "err");
+    note("Agent error: " + why);
+  }
+
+  // Approving real runs
+
+  public void requestApproval(Json request) {
+    String reason = TextApi.autoApproval(request, { "enabled": settings().get("autoApprove.enabled"), "patterns": settings().get("autoApprove.patterns"), "maxRisk": settings().get("autoApprove.maxRisk") });
+    line("↳ wants to run for REAL: " + request.command, "ask");
+    if (request.outcome) { outcome(request.outcome); }
+    if (reason == "") {
+      askPerson(request);
+      return;
+    }
+    progress("Auto approved; waiting for result", "Auto-approved; waiting for result");
+    line("↳ auto-approved: " + request.command + " (" + reason + ")", "ok");
+    note("Auto-approved: " + request.command + " (" + reason + ")");
+    ServerApi.call("POST", "/api/agent/approve", { "approvalId": request.approvalId, "approve": true }, (status, data) -> {
+      if (status == 200) { return; }
+      line("(auto approval failed — choose manually)", "err");
+      note("Auto approval failed: " + request.command);
+      askPerson(request);
+    });
+  }
+
+  public void askPerson(Json request) {
+    progress("Waiting for approval", "");
+    note("Approval requested: " + request.command);
+    Composables.useEventBus("idel.approval").emit({ "tab": tab, "request": request });
+  }
+
+  /** What a person chose. A rule comes along when it is to be approved from now on. */
+  public void decide(Json request, boolean approve, String rule) {
+    if (rule != "") { note("Auto-approve rule: " + rule); }
+    if (session().aiBusy) { progress(rule != "" ? "Auto approved; waiting for result" : approve ? "Approved; waiting for result" : "Approval declined", ""); }
+    ServerApi.call("POST", "/api/agent/approve", { "approvalId": request.approvalId, "approve": approve }, (status, data) -> {
+      if (status != 200) { line("(failed to send approval — the agent may have timed out)", "err"); }
+    });
+  }
+}
+</code>

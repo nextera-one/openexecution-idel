@@ -10,6 +10,7 @@
   ],
   "rules": {
     "eslint/no-control-regex": "off",
+    "eslint/no-undef": "error",
     "eslint/preserve-caught-error": "error",
     "typescript/await-thenable": "error",
     "typescript/no-base-to-string": "off",

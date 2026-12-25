@@ -1,0 +1,108 @@
+<template>
+  <div data-jv-component="workflows" class="panel-slot">
+    <j-dialog v-if="open" id="workflow-dialog" class="panel-cover" role="dialog" aria-modal="true" aria-labelledby="workflow-title" data-jvl-on-dismiss="close">
+      <j-dialog-panel class="workflow-dialog">
+        <div class="workflow-panel">
+          <div class="preferences-head">
+            <div>
+              <h2 id="workflow-title">Workflows</h2>
+              <p>Saved batches for repeated work</p>
+            </div>
+            <j-button class="icon-btn" title="Close" aria-label="Close workflows" data-jvl-on-click="close">x</j-button>
+          </div>
+          <section class="workflow-editor">
+            <j-input id="workflow-name" autocomplete="off" placeholder="workflow name" aria-label="Workflow name" v-model="name"></j-input>
+            <j-textarea id="workflow-command" rows="4" spellcheck="false" placeholder="one IDEL command per line, or a &amp;&amp; batch" aria-label="Workflow commands" v-model="commands"></j-textarea>
+            <div class="workflow-editor-actions">
+              <j-button class="editor-btn" id="workflow-save" data-jvl-on-click="save">Save</j-button>
+              <j-button class="editor-btn" id="workflow-fill-current" data-jvl-on-click="useInput">Use Current Input</j-button>
+            </div>
+          </section>
+          <div class="workflow-list" id="workflow-list">
+            <article v-for="workflow in saved" :key="workflow.name" class="workflow-item">
+              <div class="workflow-title"><span>{{ workflow.name }}</span><span class="palette-kind">saved</span></div>
+              <div class="workflow-command">{{ workflow.command }}</div>
+              <div class="workflow-actions">
+                <j-button class="editor-btn" data-jvl-on-click="run(workflow)">Run</j-button>
+                <j-button class="editor-btn" data-jvl-on-click="insert(workflow)">Insert</j-button>
+                <j-button class="editor-btn" data-jvl-on-click="remove(workflow)">Delete</j-button>
+              </div>
+            </article>
+          </div>
+          <div v-if="saved.size() == 0" class="workflow-empty" id="workflow-empty">No saved workflows.</div>
+        </div>
+      </j-dialog-panel>
+    </j-dialog>
+  </div>
+</template>
+
+<code lang="java">
+import io.javelle.plugins.nativebridge.Json;
+import one.nextera.idel.components.npm.page.PageApi;
+import one.nextera.idel.components.npm.text.TextApi;
+
+/** Saved batches of commands. The terminal pane runs them. */
+@Component("workflows")
+public final class Workflows {
+  @State private boolean open = false;
+  @State private String name = "";
+  @State private String commands = "";
+  @State private List<Json> saved = [];
+
+  @OnMounted
+  public void begin() {
+    Composables.useEventBus("idel.open").on(event -> {
+      if (event.panel == "workflows") {
+        saved = TextApi.readWorkflows(LocalStorage.get("idel.workflows", ""));
+        if (event.command) {
+          name = "";
+          commands = event.command;
+        }
+        open = true;
+        PageApi.focus("workflow-name");
+      }
+    });
+  }
+
+  public void close() {
+    open = false;
+    Composables.useEventBus("idel.focus").emit({});
+  }
+
+  public void say(String text, String cls) { Composables.useEventBus("idel.line").emit({ "text": text, "cls": cls }); }
+
+  public void keep(List<Json> workflows) {
+    Json text = workflows;
+    LocalStorage.set("idel.workflows", text.toString());
+    saved = TextApi.readWorkflows(LocalStorage.get("idel.workflows", ""));
+  }
+
+  public void save() {
+    if (name.trim() == "" || commands.trim() == "") {
+      say("Workflow save requires name and commands.", "err");
+      return;
+    }
+    keep(TextApi.withWorkflow(saved, name.trim(), commands.trim()));
+    say("saved workflow: " + name.trim(), "ok");
+    name = "";
+    commands = "";
+  }
+
+  public void useInput() {
+    commands = PageApi.text("input").trim();
+    PageApi.focus("workflow-command");
+  }
+
+  public void run(Json workflow) {
+    close();
+    Composables.useEventBus("idel.workflow").emit(workflow);
+  }
+
+  public void insert(Json workflow) {
+    close();
+    Composables.useEventBus("idel.type").emit({ "text": workflow.command });
+  }
+
+  public void remove(Json workflow) { keep(TextApi.withoutWorkflow(saved, workflow.name)); }
+}
+</code>
