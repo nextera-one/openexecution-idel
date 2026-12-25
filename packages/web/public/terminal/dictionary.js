@@ -1,7 +1,7 @@
 // The searchable command dictionary.
 
 import { apiFetch } from "./api.js";
-import { quoteDictionaryValue, tokenizeIdel } from "../text/command-line.js";
+import { dictionaryInsertLine, searchDictionary } from "../text/dictionary.js";
 import { $, dictionaryDialog, input } from "./dom.js";
 import { focusActiveInput } from "./input.js";
 import { shared } from "./state.js";
@@ -64,78 +64,17 @@ export async function loadDictionary(force = false) {
 
 export function renderDictionary() {
   if (!dictionaryResults || !dictionaryEmpty || !dictionaryCount) return;
-  const query = String(dictionarySearch?.value ?? "").trim();
-  const tokens = dictionaryQueryTokens(query);
-  const matches = shared.dictionaryEntries
-    .map((entry) => ({ entry, score: dictionaryScore(entry, query, tokens) }))
-    .filter((match) => match.score >= 0)
-    .sort((a, b) => b.score - a.score || a.entry.id.localeCompare(b.entry.id))
-    .slice(0, 80);
+  const matches = searchDictionary(shared.dictionaryEntries, dictionarySearch?.value ?? "", shared.serverAdapter);
 
   dictionaryResults.innerHTML = "";
-  for (const { entry } of matches) {
-    dictionaryResults.appendChild(dictionaryEntryNode(entry, query));
-  }
+  for (const entry of matches) dictionaryResults.appendChild(dictionaryEntryNode(entry));
   dictionaryEmpty.hidden = matches.length > 0;
   dictionaryCount.textContent = shared.dictionaryLoaded
     ? `${matches.length} of ${shared.dictionaryEntries.length}`
     : "Loading...";
 }
 
-function dictionaryQueryTokens(query) {
-  return tokenizeIdel(query.toLowerCase()).filter(Boolean);
-}
-
-function dictionaryScore(entry, query, tokens) {
-  if (!query) return 1;
-  const normalizedQuery = query.toLowerCase();
-  const first = tokens[0] ?? "";
-  const haystack = dictionaryHaystack(entry);
-  let score = 0;
-
-  if (entry.id.toLowerCase() === normalizedQuery) score += 140;
-  if (entry.id.toLowerCase().includes(normalizedQuery)) score += 80;
-  if (dictionaryAliases(entry).some((alias) => alias.includes(normalizedQuery))) score += 70;
-
-  for (const adapter of entry.adapters ?? []) {
-    const command = String(adapter.command ?? "").toLowerCase();
-    if (command === first) score += 120;
-    else if (command.includes(first) && first) score += 45;
-    if (String(adapter.pattern ?? "").toLowerCase().includes(normalizedQuery)) score += 30;
-  }
-
-  for (const token of tokens) {
-    if (haystack.includes(token)) score += 12;
-  }
-  return score > 0 ? score : -1;
-}
-
-export function dictionaryHaystack(entry) {
-  const parts = [
-    entry.id,
-    ...dictionaryAliases(entry),
-    entry.summary,
-    entry.category,
-    entry.risk,
-    ...(entry.examples ?? []),
-  ];
-  for (const param of entry.params ?? []) {
-    parts.push(param.name, param.type, param.description ?? "");
-  }
-  for (const adapter of entry.adapters ?? []) {
-    parts.push(adapter.name, adapter.command, adapter.pattern, adapter.semanticNotes ?? "");
-  }
-  return parts.join(" ").toLowerCase();
-}
-
-function dictionaryAliases(entry) {
-  const aliases = [];
-  if (entry.id.includes("folder")) aliases.push(entry.id.replaceAll("folder", "directory"));
-  if (entry.id.includes("directory")) aliases.push(entry.id.replaceAll("directory", "folder"));
-  return aliases;
-}
-
-function dictionaryEntryNode(entry, query) {
+function dictionaryEntryNode(entry) {
   const card = document.createElement("article");
   card.className = "dictionary-item";
 
@@ -172,22 +111,20 @@ function dictionaryEntryNode(entry, query) {
 
   card.append(head, summary);
 
-  const conversion = nativeQueryToIdel(entry, query);
-  if (conversion) {
+  if (entry.conversion) {
     const converted = document.createElement("div");
     converted.className = "dictionary-conversion";
     converted.append("Native search maps to ");
     const code = document.createElement("code");
-    code.textContent = conversion;
+    code.textContent = entry.conversion;
     converted.appendChild(code);
     card.appendChild(converted);
   }
 
   const mappings = document.createElement("div");
   mappings.className = "dictionary-mappings";
-  if (entry.adapters?.length) {
-    const adapters = dictionaryAdaptersForDisplay(entry.adapters);
-    for (const adapter of adapters) mappings.appendChild(dictionaryMappingNode(adapter, adapters));
+  if (entry.mappings.length) {
+    for (const mapping of entry.mappings) mappings.appendChild(dictionaryMappingNode(mapping));
   } else {
     const internal = document.createElement("div");
     internal.className = "dictionary-mapping muted";
@@ -199,52 +136,31 @@ function dictionaryEntryNode(entry, query) {
   if (entry.params?.length) card.appendChild(dictionaryParamsNode(entry.params));
   if (entry.examples?.length) card.appendChild(dictionaryExamplesNode(entry.examples));
 
-  const aliases = dictionaryAliases(entry);
-  if (aliases.length) {
+  if (entry.aliases.length) {
     const alias = document.createElement("div");
     alias.className = "dictionary-aliases";
-    alias.textContent = `Search-only aliases: ${aliases.join(", ")}`;
+    alias.textContent = `Search-only aliases: ${entry.aliases.join(", ")}`;
     card.appendChild(alias);
   }
 
   return card;
 }
 
-function dictionaryAdaptersForDisplay(adapters = []) {
-  return [...adapters].sort((a, b) => adapterDisplayPriority(a, adapters) - adapterDisplayPriority(b, adapters));
-}
-
-function adapterDisplayPriority(adapter, adapters) {
-  if (adapter.name === shared.serverAdapter) return 0;
-  if (adapter.name === "node" && !adapters.some((item) => item.name === shared.serverAdapter)) return 0;
-  if (adapter.name === "node") return 1;
-  return 2;
-}
-
-function dictionaryMappingNode(adapter, adapters = []) {
+function dictionaryMappingNode(mapping) {
   const row = document.createElement("div");
-  row.className = "dictionary-mapping";
-  if (adapterIsCurrent(adapter, adapters)) row.classList.add("dictionary-mapping-current");
-  else row.classList.add("dictionary-mapping-other");
+  row.className = `dictionary-mapping ${mapping.current ? "dictionary-mapping-current" : "dictionary-mapping-other"}`;
   const label = document.createElement("span");
   label.className = "dictionary-map-label";
-  label.textContent = adapterIsCurrent(adapter, adapters)
-    ? `${adapterLabel(adapter.name)} · this OS`
-    : adapterLabel(adapter.name);
+  label.textContent = mapping.label;
   const code = document.createElement("code");
-  code.textContent = adapter.pattern || adapter.command;
+  code.textContent = mapping.command;
   row.append(label, code);
-  if (adapter.semanticNotes) {
+  if (mapping.note) {
     const note = document.createElement("small");
-    note.textContent = adapter.semanticNotes;
+    note.textContent = mapping.note;
     row.appendChild(note);
   }
   return row;
-}
-
-function adapterIsCurrent(adapter, adapters = []) {
-  if (adapter.name === shared.serverAdapter) return true;
-  return adapter.name === "node" && !adapters.some((item) => item.name === shared.serverAdapter);
 }
 
 function dictionaryParamsNode(params) {
@@ -269,76 +185,6 @@ function dictionaryExamplesNode(examples) {
     wrap.appendChild(code);
   }
   return wrap;
-}
-
-function adapterLabel(name) {
-  switch (name) {
-    case "posix":
-      return "POSIX shell";
-    case "powershell":
-      return "PowerShell";
-    case "node":
-      return "IDEL runtime";
-    default:
-      return String(name);
-  }
-}
-
-export function dictionaryInsertLine(entry) {
-  return entry.examples?.[0] ?? `${entry.id} `;
-}
-
-function nativeQueryToIdel(entry, query) {
-  const tokens = tokenizeIdel(String(query ?? "").trim());
-  if (!tokens.length) return "";
-  const nativeCommand = tokens[0].toLowerCase();
-  for (const adapter of dictionaryAdaptersForDisplay(entry.adapters ?? [])) {
-    if (String(adapter.command ?? "").toLowerCase() !== nativeCommand) continue;
-    const params = paramsFromNativeArgs(adapter, tokens.slice(1));
-    const rendered = Object.entries(params).map(([key, value]) => `${key}=${quoteDictionaryValue(value)}`);
-    return [entry.id, ...rendered].join(" ");
-  }
-  return "";
-}
-
-function paramsFromNativeArgs(adapter, argv) {
-  const remaining = [...argv];
-  const params = {};
-  for (const arg of adapter.args ?? []) {
-    switch (arg.kind) {
-      case "flag": {
-        const index = remaining.indexOf(arg.flag);
-        if (index !== -1) {
-          params[arg.when] = true;
-          remaining.splice(index, 1);
-        }
-        break;
-      }
-      case "option": {
-        const index = remaining.indexOf(arg.flag);
-        if (index !== -1 && index + 1 < remaining.length) {
-          params[arg.param] = remaining[index + 1];
-          remaining.splice(index, 2);
-        }
-        break;
-      }
-      case "literal": {
-        const index = remaining.indexOf(arg.value);
-        if (index !== -1) remaining.splice(index, 1);
-        break;
-      }
-      case "value": {
-        if (params[arg.param] !== undefined || !remaining.length) break;
-        const index = remaining.findIndex((value) => value !== "");
-        if (index !== -1) {
-          params[arg.param] = remaining[index];
-          remaining.splice(index, 1);
-        }
-        break;
-      }
-    }
-  }
-  return params;
 }
 
 export function invalidateDictionary() {

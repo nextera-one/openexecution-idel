@@ -1,7 +1,8 @@
 // The command palette (Ctrl+K).
 
 import { openClaudeSetupDialog } from "./ai-setup.js";
-import { dictionaryHaystack, dictionaryInsertLine, loadDictionary, openDictionary } from "./dictionary.js";
+import { dictionaryHaystack, dictionaryInsertLine, rankItems } from "../text/dictionary.js";
+import { loadDictionary, openDictionary } from "./dictionary.js";
 import { $, input, workflowCommand, workflowName } from "./dom.js";
 import { focusActiveInput, resizeCommandInput, setMultilineBatch } from "./input.js";
 import { openKnowledgeBase } from "./knowledge.js";
@@ -127,7 +128,7 @@ function buildPaletteItems(query) {
     kind: "Command",
     title: entry.id,
     detail: entry.summary ?? "",
-    keywords: [entry.id, entry.category, entry.risk, ...(entry.examples ?? []), dictionaryHaystack(entry)].join(" "),
+    keywords: dictionaryHaystack(entry),
     run: () => {
       switchTab(activeTerminalTab().id);
       input.value = dictionaryInsertLine(entry);
@@ -145,32 +146,11 @@ function buildPaletteItems(query) {
     run: () => void runSavedWorkflow(workflow),
   }));
 
-  return [...actions, ...workflows, ...commands]
-    .map((item) => ({ item, score: scorePaletteItem(item, query) }))
-    .filter(({ score }) => score >= 0)
-    .sort((a, b) => b.score - a.score || a.item.title.localeCompare(b.item.title))
-    .slice(0, 60)
-    .map(({ item }) => item);
+  return rankItems([...actions, ...workflows, ...commands], query);
 }
 
 function paletteAction(title, kind, detail, run) {
-  return { title, kind, detail, keywords: `${title} ${kind} ${detail}`, run };
-}
-
-function scorePaletteItem(item, query) {
-  const q = String(query ?? "").trim().toLowerCase();
-  if (!q) return item.kind === "Action" ? 10 : 1;
-  const haystack = `${item.title} ${item.kind} ${item.detail} ${item.keywords ?? ""}`.toLowerCase();
-  if (item.title.toLowerCase() === q) return 1000;
-  if (item.title.toLowerCase().startsWith(q)) return 800;
-  if (haystack.includes(q)) return 400;
-  const tokens = q.split(/\s+/).filter(Boolean);
-  let score = 0;
-  for (const token of tokens) {
-    if (!haystack.includes(token)) return -1;
-    score += item.title.toLowerCase().includes(token) ? 80 : 30;
-  }
-  return score;
+  return { title, kind, detail, run };
 }
 
 export function renderCommandPalette() {

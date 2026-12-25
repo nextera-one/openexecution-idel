@@ -3,6 +3,7 @@
 import { formatAskTurnTime } from "./ask-context.js";
 import { copyLineText } from "./clipboard.js";
 import { parseIdelLine } from "../text/command-line.js";
+import { searchRecords } from "../text/search.js";
 import { $ } from "./dom.js";
 import { focusActiveInput } from "./input.js";
 import { commandFromLineText, terminalLines } from "./output.js";
@@ -20,7 +21,6 @@ const searchResultsEl = $("search-results");
 const searchEmpty = $("search-empty");
 const searchCount = $("search-count");
 const SEARCH_SCOPES = new Set(["all", "ai-prompt", "ai-answer", "idel-command", "idel-reply"]);
-const SEARCH_RESULT_LIMIT = 200;
 let searchScope = "all";
 let searchCaseSensitive = false;
 let searchUseRegex = false;
@@ -111,81 +111,20 @@ function renderAdvancedSearch() {
   if (!searchResultsEl) return;
   syncSearchControls();
   searchResultsEl.replaceChildren();
-  const query = searchInput?.value ?? "";
-  const matcher = createSearchMatcher(query);
-  if (searchCount) searchCount.textContent = "0 results";
-
-  if (!query.trim()) {
-    searchResults = [];
-    setSearchEmpty("Type to search.");
-    return;
-  }
-  if (matcher.error) {
-    searchResults = [];
-    setSearchEmpty(matcher.error);
-    return;
-  }
-
-  const records = collectSearchRecords();
-  const matches = [];
-  let total = 0;
-  for (const record of records) {
-    const match = matcher.find(record.text);
-    if (!match) continue;
-    total += 1;
-    if (matches.length < SEARCH_RESULT_LIMIT) matches.push({ ...record, match });
-  }
-  searchResults = matches;
-  if (searchCount) {
-    searchCount.textContent = `${total}${total > SEARCH_RESULT_LIMIT ? "+" : ""} result${total === 1 ? "" : "s"}`;
-  }
-  if (!matches.length) {
-    setSearchEmpty("No matches.");
-    return;
-  }
-  if (searchEmpty) searchEmpty.hidden = true;
-  for (const result of matches) searchResultsEl.appendChild(renderSearchResult(result, matcher));
+  const found = searchRecords(collectSearchRecords(), searchInput?.value ?? "", {
+    matchCase: searchCaseSensitive,
+    regex: searchUseRegex,
+  });
+  searchResults = found.results;
+  if (searchCount) searchCount.textContent = `${found.total} result${found.total === 1 ? "" : "s"}`;
+  setSearchEmpty(found.error);
+  for (const result of searchResults) searchResultsEl.appendChild(renderSearchResult(result));
 }
 
 function setSearchEmpty(text) {
   if (!searchEmpty) return;
   searchEmpty.textContent = text;
-  searchEmpty.hidden = false;
-}
-
-function createSearchMatcher(query) {
-  const raw = String(query ?? "");
-  if (searchUseRegex) {
-    try {
-      const flags = searchCaseSensitive ? "m" : "im";
-      new RegExp(raw, flags);
-      return {
-        regex: true,
-        find(text) {
-          const re = new RegExp(raw, flags);
-          const match = re.exec(String(text ?? ""));
-          if (!match) return null;
-          return { index: match.index, length: Math.max(1, match[0].length) };
-        },
-        globalRegex() {
-          return new RegExp(raw, `${flags}g`);
-        },
-      };
-    } catch (err) {
-      return { error: `Invalid regex: ${err?.message ?? "could not parse pattern"}` };
-    }
-  }
-
-  const needle = searchCaseSensitive ? raw : raw.toLowerCase();
-  return {
-    regex: false,
-    needle,
-    find(text) {
-      const haystack = searchCaseSensitive ? String(text ?? "") : String(text ?? "").toLowerCase();
-      const index = haystack.indexOf(needle);
-      return index >= 0 ? { index, length: needle.length } : null;
-    },
-  };
+  searchEmpty.hidden = text === "";
 }
 
 function collectSearchRecords() {
@@ -305,7 +244,7 @@ function searchSourceLabel(source) {
   }
 }
 
-function renderSearchResult(result, matcher) {
+function renderSearchResult(result) {
   const item = document.createElement("article");
   item.className = `search-result search-result-${result.source}`;
 
@@ -321,7 +260,15 @@ function renderSearchResult(result, matcher) {
   snippet.type = "button";
   snippet.className = "search-result-snippet";
   snippet.disabled = !result.node;
-  appendHighlightedSearchText(snippet, searchSnippet(result.text, result.match), matcher);
+  for (const { text, hit } of result.pieces) {
+    if (!hit) {
+      snippet.append(text);
+      continue;
+    }
+    const mark = document.createElement("mark");
+    mark.textContent = text;
+    snippet.append(mark);
+  }
   snippet.addEventListener("click", () => {
     if (result.node) goToSearchResult(result);
   });
@@ -345,56 +292,6 @@ function renderSearchResult(result, matcher) {
 
   item.append(head, snippet, actions);
   return item;
-}
-
-function searchSnippet(text, match) {
-  const value = String(text ?? "");
-  const index = Math.max(0, match?.index ?? 0);
-  const length = Math.max(1, match?.length ?? 1);
-  const start = Math.max(0, index - 90);
-  const end = Math.min(value.length, index + length + 140);
-  const prefix = start > 0 ? "... " : "";
-  const suffix = end < value.length ? " ..." : "";
-  return `${prefix}${value.slice(start, end).replace(/\s+/g, " ").trim()}${suffix}`;
-}
-
-function appendHighlightedSearchText(parent, text, matcher) {
-  const value = String(text ?? "");
-  if (!value) return;
-  if (matcher.regex) {
-    const re = matcher.globalRegex();
-    let last = 0;
-    let match;
-    while ((match = re.exec(value))) {
-      const length = Math.max(1, match[0].length);
-      if (match.index > last) parent.appendChild(document.createTextNode(value.slice(last, match.index)));
-      const mark = document.createElement("mark");
-      mark.textContent = value.slice(match.index, match.index + length);
-      parent.appendChild(mark);
-      last = match.index + length;
-      if (match[0].length === 0) re.lastIndex += 1;
-    }
-    if (last < value.length) parent.appendChild(document.createTextNode(value.slice(last)));
-    return;
-  }
-
-  const needle = matcher.needle;
-  if (!needle) {
-    parent.appendChild(document.createTextNode(value));
-    return;
-  }
-  const haystack = searchCaseSensitive ? value : value.toLowerCase();
-  let index = 0;
-  for (;;) {
-    const found = haystack.indexOf(needle, index);
-    if (found < 0) break;
-    if (found > index) parent.appendChild(document.createTextNode(value.slice(index, found)));
-    const mark = document.createElement("mark");
-    mark.textContent = value.slice(found, found + needle.length);
-    parent.appendChild(mark);
-    index = found + needle.length;
-  }
-  if (index < value.length) parent.appendChild(document.createTextNode(value.slice(index)));
 }
 
 function goToSearchResult(result) {

@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 
+import { addRule, autoApproval, defaultApprovalPatterns, ruleFor, ruleProblem } from "./public/text/approval-rules.js";
+import { keepTurns, newTurn, readTurns, requestWithTurns, turnsToSend, withAnswer, withEvent } from "./public/text/ask-context.js";
 import {
   askAiIntent,
   completeLine,
@@ -14,8 +16,10 @@ import {
   splitBatchLine,
   tokenizeIdel,
 } from "./public/text/command-line.js";
+import { dictionaryHaystack, dictionaryInsertLine, rankItems, searchDictionary } from "./public/text/dictionary.js";
 import { highlightPieces, languageForPath } from "./public/text/highlight.js";
 import { markdownBlocks } from "./public/text/markdown.js";
+import { searchRecords } from "./public/text/search.js";
 
 describe("command line text", () => {
   it("splits words, keeping quotes and escapes together", () => {
@@ -151,5 +155,154 @@ describe("Markdown blocks", () => {
   it("keeps HTML as text", () => {
     const [block] = markdownBlocks("<img src=x onerror=alert(1)>");
     expect(block.spans).toEqual([{ href: "", runs: [{ text: "<img src=x onerror=alert(1)>", strong: false, em: false, code: false }] }]);
+  });
+});
+
+describe("approving AI commands", () => {
+  const request = (command, risk = "LOW", result = "dry_run", action = "require_dry_run") => ({
+    approvalId: "a1", command, outcome: { risk: { level: risk }, decision: { action }, record: { result } },
+  });
+  const rules = { enabled: true, patterns: defaultApprovalPatterns, maxRisk: "LOW" };
+
+  it("allows only what the user's rules name, after a clean dry run", () => {
+    expect(autoApproval(request("list.folder name=."), rules)).toBe("list.*, LOW");
+    expect(autoApproval(request("list.folder"), { ...rules, enabled: false })).toBe("");
+    expect(autoApproval(request("create.file name=x"), rules)).toBe("");
+    expect(autoApproval(request("list.folder", "LOW", "success"), rules)).toBe("");
+    expect(autoApproval(request("list.folder", "LOW", "dry_run", "block"), rules)).toBe("");
+    expect(autoApproval(request("list.folder", "LOW", "blocked_before_execution"), rules)).toBe("");
+    expect(autoApproval({ ...request("list.folder"), approvalId: "" }, rules)).toBe("");
+    expect(autoApproval({ approvalId: "a1", command: "list.folder" }, rules)).toBe("");
+  });
+
+  it("never goes above the chosen risk, and never above MEDIUM", () => {
+    const all = { ...rules, patterns: "*" };
+    expect(autoApproval(request("x.y", "MEDIUM"), all)).toBe("");
+    expect(autoApproval(request("x.y", "MEDIUM"), { ...all, maxRisk: "MEDIUM" })).toBe("*, MEDIUM");
+    for (const risk of ["HIGH", "CRITICAL", "", "odd"]) {
+      for (const maxRisk of ["MEDIUM", "HIGH", "CRITICAL"]) expect(autoApproval(request("x.y", risk), { ...all, maxRisk })).toBe("");
+    }
+  });
+
+  it("reads globs, comments and separators, and takes other characters as they are", () => {
+    const by = (patterns, command) => autoApproval(request(command), { ...rules, patterns }) !== "";
+    expect(by("# list.*", "list.folder")).toBe(false);
+    expect(by("show.*, list.*", "LIST.folder")).toBe(true);
+    expect(by("list.folde?", "list.folder name=x")).toBe(true);
+    expect(by("list.folder", "listxfolder")).toBe(false);
+    expect(by("read.file name=a(1).txt", "read.file name=a(1).txt")).toBe(true);
+    expect(by("read.file name=a.txt", "read.file name=a.txt && remove.file name=b")).toBe(false);
+  });
+
+  it("offers a rule for one exact LOW command", () => {
+    expect(ruleProblem(request("list.folder"))).toBe("");
+    expect(ruleProblem(request("x.y", "MEDIUM"))).toMatch(/only LOW risk/);
+    expect(ruleProblem(request("x.y", "LOW", "success"))).toMatch(/dry-run/);
+    expect(ruleProblem(undefined)).toMatch(/missing/);
+    expect(ruleFor("  list.folder   name=a ")).toBe("list.folder name=a");
+    expect(addRule("a.b\n", "c.d")).toBe("a.b\nc.d");
+    expect(addRule("", "c.d")).toBe("c.d");
+    expect(addRule("a.b, C.D", "c.d")).toBe("a.b, C.D");
+  });
+});
+
+describe("earlier questions", () => {
+  const turn = (id, question, answer = "", createdAt = Date.now()) => ({ id, question, answer, events: [], createdAt });
+  const turns = [turn("1", "How do I list docker containers?", "Use docker ps"), turn("2", "Write a poem", "Roses"), turn("3", "Rename index.html", "Done")];
+  const ids = (mode, request, selected = []) => turnsToSend(turns, mode, selected, request).map(({ id }) => id);
+
+  it("sends what the mode says", () => {
+    expect(ids("none", "docker")).toEqual([]);
+    expect(ids("all", "x")).toEqual(["1", "2", "3"]);
+    expect(ids("selected", "x", ["3", "gone"])).toEqual(["3"]);
+    expect(ids("auto", "stop the docker containers")).toEqual(["1"]);
+    expect(ids("auto", "docker index.html")).toEqual(["1", "3"]);
+    expect(ids("auto", "do it again")).toEqual(["1", "2", "3"]);
+    expect(ids("auto", "unrelated words")).toEqual([]);
+  });
+
+  it("puts the turns before the request, newest first when space runs out", () => {
+    expect(requestWithTurns("now", [])).toBe("now");
+    const text = requestWithTurns("now", turns);
+    expect(text.indexOf("docker ps")).toBeLessThan(text.indexOf("Roses"));
+    expect(text.endsWith("Latest user request:\n\nnow")).toBe(true);
+    const long = Array.from({ length: 9 }, (_, index) => turn(String(index), `question ${index}`, "x".repeat(4900)));
+    const clipped = requestWithTurns("now", long);
+    expect(clipped).toContain("question 8");
+    expect(clipped).not.toContain("question 0");
+  });
+
+  it("keeps saved turns short, and survives bad saved text", () => {
+    let saved = newTurn("  hi  ");
+    expect(saved.question).toBe("hi");
+    saved = withAnswer(withAnswer(saved, "one"), "two\n");
+    expect(saved.answer).toBe("one\n\ntwo");
+    for (let index = 0; index < 12; index++) saved = withEvent(saved, `event ${index}`);
+    expect(saved.events).toHaveLength(10);
+    expect(withAnswer(saved, "y".repeat(9000)).answer.length).toBeLessThanOrEqual(5000);
+    expect(readTurns(JSON.stringify([saved]))).toEqual([saved]);
+    for (const bad of [null, "", "{", "{}", '[null, 4, {"id":"a"}]']) expect(readTurns(bad)).toEqual([]);
+    expect(keepTurns(Array.from({ length: 30 }, (_, index) => turn(String(index + 1), "q")))).toHaveLength(20);
+  });
+});
+
+describe("dictionary", () => {
+  const entries = [
+    {
+      id: "create.folder", summary: "Create a folder", category: "files", risk: "LOW", examples: ["create.folder name=docs"],
+      params: [{ name: "name", type: "string" }, { name: "parents", type: "boolean" }],
+      adapters: [
+        { name: "powershell", command: "New-Item", pattern: "New-Item {name}", args: [] },
+        { name: "posix", command: "mkdir", pattern: "mkdir [-p] -- {name}", args: [
+          { kind: "flag", flag: "-p", when: "parents" }, { kind: "option", flag: "-m", param: "mode" },
+          { kind: "literal", value: "--" }, { kind: "value", param: "name" },
+        ] },
+      ],
+    },
+    { id: "list.directory", summary: "List", category: "files", risk: "LOW" },
+  ];
+
+  it("finds a command by its native name and translates the line", () => {
+    const [first, ...rest] = searchDictionary(entries, 'mkdir -p -m 755 -- "a b"', "posix");
+    expect(rest).toEqual([]);
+    expect(first.conversion).toBe('create.folder parents=true mode=755 name="a b"');
+    expect(first.mappings.map(({ label }) => label)).toEqual(["POSIX shell · this OS", "PowerShell"]);
+    expect(searchDictionary(entries, "folder", "posix").map(({ id }) => id)).toEqual(["create.folder", "list.directory"]);
+    expect(searchDictionary(entries, "", "posix")).toHaveLength(2);
+    expect(searchDictionary(entries, "zebra", "posix")).toEqual([]);
+    expect(dictionaryHaystack(entries[1])).toContain("list.folder");
+    expect(entries.map(dictionaryInsertLine)).toEqual(["create.folder name=docs", "list.directory "]);
+  });
+
+  it("ranks palette items by title first", () => {
+    const item = (title, detail = "") => ({ title, kind: "Command", detail });
+    const items = [item("read.file", "Print a file"), item("file.read"), item("file"), item("other")];
+    expect(rankItems(items, "file").map(({ title }) => title)).toEqual(["file", "file.read", "read.file"]);
+    expect(rankItems(items, "print read").map(({ title }) => title)).toEqual(["read.file"]);
+    expect(rankItems(items, "").map(({ title }) => title)).toEqual(["file", "file.read", "other", "read.file"]);
+  });
+});
+
+describe("history search", () => {
+  const records = [{ text: "Show.path a+b" }, { text: `${"x".repeat(200)} show.path ${"y".repeat(300)}` }];
+
+  it("marks the matches in a shortened text", () => {
+    const { total, results, error } = searchRecords(records, "show.PATH");
+    expect([total, error]).toEqual([2, ""]);
+    expect(results[0].pieces).toEqual([{ text: "Show.path", hit: true }, { text: " a+b", hit: false }]);
+    expect(results[1].pieces[0].text.startsWith("... x")).toBe(true);
+    expect(results[1].pieces.map(({ hit }) => hit)).toEqual([false, true, false]);
+  });
+
+  it("reads plain text as text, and can match case or a pattern", () => {
+    expect(searchRecords(records, "a+b").total).toBe(1);
+    expect(searchRecords(records, "a+b", { regex: true }).total).toBe(0);
+    expect(searchRecords(records, "show", { matchCase: true }).total).toBe(1);
+    expect(searchRecords(records, "^x+", { regex: true }).total).toBe(1);
+    expect(searchRecords(records, "x*", { regex: true }).total).toBe(2);
+    expect(searchRecords(records, "(", { regex: true }).error).toMatch(/Invalid regex/);
+    expect(searchRecords(records, " ").error).toBe("Type to search.");
+    expect(searchRecords(records, "zzz")).toEqual({ error: "No matches.", total: 0, results: [] });
+    expect(searchRecords(records, "x", {}, 0)).toMatchObject({ total: 1, results: [] });
   });
 });
