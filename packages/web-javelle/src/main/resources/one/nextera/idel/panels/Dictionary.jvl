@@ -32,13 +32,13 @@
                   <code data-jv-text="mapping.command"></code>
                   <small v-if="mapping.note">{{ mapping.note }}</small>
                 </div>
-                <div v-if="entry.mappings.size() == 0" class="dictionary-mapping muted">Runtime/internal command. No direct OS argv mapping.</div>
+                <div v-if="entry.mappings.size() == 0" class="dictionary-internal">Runtime/internal command. No direct OS argv mapping.</div>
               </div>
               <div v-if="entry.params && entry.params.size() > 0" class="dictionary-params">
                 <span v-for="param in entry.params" class="dictionary-param" :title="param.description">{{ param.name }}:{{ param.type }}{{ param.required ? '*' : '' }}</span>
               </div>
               <div v-if="entry.examples && entry.examples.size() > 0" class="dictionary-examples">
-                <code v-for="example in entry.examples.slice(0, 3)">{{ example }}</code>
+                <code v-for="example in examplesOf(entry)" data-jv-text="example.line"></code>
               </div>
               <div v-if="entry.aliases.size() > 0" class="dictionary-aliases">Search-only aliases: {{ entry.aliases.join(', ') }}</div>
             </article>
@@ -60,6 +60,12 @@ import one.nextera.idel.components.npm.text.TextApi;
 public final class Dictionary {
   @State private boolean open = false;
   @State private String query = "";
+
+  @Computed private List<Json> examplesOf(Json entry) {
+    List<Json> shown = [];
+    for (String line : entry.examples.slice(0, 3)) { shown.add({ "line": line }); }
+    return shown;
+  }
 
   @Computed private Json registry() { return Stores.use("registry").get(); }
 

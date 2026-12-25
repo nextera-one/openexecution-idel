@@ -14,6 +14,8 @@ import {
   parseLearnCommand,
   planLine,
   quoteDictionaryValue,
+  recordLine,
+  recordValues,
   rowsToClear,
   splitBatchLine,
   tokenizeIdel,
@@ -67,6 +69,13 @@ describe("command line text", () => {
     expect(completeLine("a.b && create.fi", "create.file")).toBe("a.b && create.file ");
     expect(completeLine('read.file name="my no', 'name="my notes.txt"')).toBe('read.file name="my notes.txt" ');
     expect(completeLine("!git sta", "status")).toBe("!git status ");
+  });
+
+  it("shows an audit record as a command", () => {
+    const record = { command: "create.file", ast: { params: { name: "a b.txt", overwrite: true } } };
+    expect(recordLine(record)).toBe('create.file name="a b.txt" overwrite=true');
+    expect(recordValues(record)).toBe('{"name":"a b.txt","overwrite":true}');
+    expect([recordLine({ ast: { command: "show.path" } }), recordLine({}), recordValues({})]).toEqual(["show.path", "command", "{}"]);
   });
 
   it("works out which rows a clear command removes", () => {

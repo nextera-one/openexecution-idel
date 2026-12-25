@@ -26,7 +26,7 @@
         <dl class="audit-detail">
           <dt>Time</dt><dd>{{ Clock.formatDateTime(record.timestamp) }}</dd>
           <dt>Working directory</dt><dd>{{ record.cwd }}</dd>
-          <dt>Parameters</dt><dd>{{ parametersOf(record) }}</dd>
+          <dt>Parameters</dt><dd>{{ valuesOf(record) }}</dd>
           <dt>Policy</dt><dd>{{ record.policyReason }}</dd>
           <dt>Adapter</dt><dd>{{ record.adapter ? record.adapter : 'none' }}</dd>
           <dt>Duration</dt><dd>{{ record.durationMs == null ? '—' : record.durationMs + ' ms' }}</dd>
@@ -39,6 +39,7 @@
 <code lang="java">
 import io.javelle.plugins.nativebridge.Json;
 import one.nextera.idel.components.npm.server.ServerApi;
+import one.nextera.idel.components.npm.text.TextApi;
 
 /** The latest records of the signed audit log. */
 @Component("audit-trail")
@@ -81,19 +82,9 @@ public final class AuditTrail {
     return true;
   }
 
-  @Computed private String commandOf(Json record) {
-    String name = record.command ? record.command : "command";
-    return record.ast == null ? name : (name + " " + parametersOf(record)).trim();
-  }
+  @Computed private String commandOf(Json record) { return TextApi.recordLine(record); }
 
-  @Computed private String parametersOf(Json record) {
-    String text = "";
-    if (record.ast == null || record.ast.params == null) { return text; }
-    for (String key : record.ast.params.keys()) {
-      text = text + key + "=" + record.ast.params.get(key) + " ";
-    }
-    return text.trim();
-  }
+  @Computed private String valuesOf(Json record) { return TextApi.recordValues(record); }
 
   public void verify() {
     verdict = "Verifying…";

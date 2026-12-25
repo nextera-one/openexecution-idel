@@ -12,19 +12,21 @@ j-page,
   display: contents;
 }
 
-[hidden] {
-  display: none !important;
-}
-
-/* A j-button looks like a plain button until a class says otherwise. */
+/*
+ * What a browser gives its own buttons, for a j-button. A class of the shared
+ * stylesheet wins over all of it.
+ */
 :where(j-button) {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  box-sizing: border-box;
+  display: inline-block;
+  align-content: center;
+  padding: 1px 6px;
+  font: 400 13.3333px/normal var(--sans);
+  letter-spacing: normal;
+  text-align: center;
+  text-transform: none;
+  white-space: normal;
   cursor: pointer;
   user-select: none;
-  white-space: nowrap;
 }
 
 :where(j-button[aria-disabled="true"]) {
@@ -63,10 +65,10 @@ j-page,
 }
 
 /* The browser gives these to its own dialog element. */
-.panel-cover > j-dialog-panel {
+:where(.panel-cover > j-dialog-panel) {
   display: block;
-  max-width: calc(100vw - 1rem);
-  max-height: calc(100dvh - 1rem);
+  max-width: calc(100% - 6px - 2em);
+  max-height: calc(100% - 6px - 2em);
 }
 
 .menu-cover > j-dialog-panel {
@@ -77,9 +79,45 @@ j-page,
   display: inline-flex;
 }
 
-.palette-item > span,
+j-button.switch {
+  padding: 0;
+}
+
+j-button.switch span {
+  align-self: stretch;
+}
+
 .search-result-snippet > span {
   width: 100%;
+}
+
+/* Javelle draws a j-select itself, with colors of its own. */
+.audit-tools .jv-material-select__control {
+  min-height: 2rem;
+  height: 2rem;
+  padding: 0 0.5rem;
+  border-color: var(--border);
+  border-radius: 6px;
+  background: var(--panel);
+}
+
+.audit-tools .jv-material-select__control,
+.audit-tools .jv-material-select__control > * {
+  color: var(--fg);
+  font: 400 13.3333px/normal var(--sans);
+}
+
+.jv-material-select__menu {
+  border-color: var(--border);
+  background: var(--panel);
+  color: var(--fg);
+  font: 400 13.3333px/1.4 var(--sans);
+}
+
+.jv-material-select__option--active,
+.jv-material-select__option:hover {
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  color: var(--fg);
 }
 
 /* Templates have line breaks between elements; only text keeps its own. */

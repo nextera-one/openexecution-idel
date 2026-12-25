@@ -27,7 +27,7 @@
               <j-button class="search-result-snippet" :disabled="result.tab == null" data-jvl-on-click="go(result)"><span v-for="piece in result.pieces"><mark v-if="piece.hit">{{ piece.text }}</mark><span v-else>{{ piece.text }}</span></span></j-button>
               <div class="search-result-actions">
                 <j-button v-if="result.tab != null" class="editor-btn" data-jvl-on-click="go(result)">Go</j-button>
-                <j-button class="editor-btn" data-jvl-on-click="copy(result)">{{ copied == result.text ? 'Copied' : 'Copy' }}</j-button>
+                <j-button class="editor-btn" data-jvl-on-click="copy(result)">{{ copiedText == result.text ? copiedLabel : 'Copy' }}</j-button>
               </div>
             </article>
           </div>
@@ -51,7 +51,8 @@ public final class Search {
   @State private String scope = "all";
   @State private boolean matchCase = false;
   @State private boolean regex = false;
-  @State private String copied = "";
+  @State private String copiedText = "";
+  @State private String copiedLabel = "";
   /** What there is to search, gathered when the panel opens. */
   @State private List<Json> records = [];
   @State private List<Json> scopes = [
@@ -120,10 +121,16 @@ public final class Search {
   }
 
   public void copy(Json result) {
-    PageApi.copy(result.text, done -> {
-      copied = done ? result.text : "";
-      Timers.setTimeout(() -> { copied = ""; }, 1100);
-    });
+    if (Stores.use("settings").get().blockCopy) {
+      copied(result, "Blocked");
+      Composables.useEventBus("idel.line").emit({ "text": "Copy is blocked by Preferences.", "cls": "muted" });
+    } else { PageApi.copy(result.text, done -> { copied(result, done ? "Copied" : "Failed"); }); }
+  }
+
+  public void copied(Json result, String label) {
+    copiedText = result.text;
+    copiedLabel = label;
+    Timers.setTimeout(() -> { copiedText = ""; }, 1100);
   }
 }
 </code>

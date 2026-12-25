@@ -263,8 +263,9 @@ export class NativeTerminalManager {
     return this.sessions.get(id)?.signal(signal) ?? false;
   }
 
-  closeAll(): void {
-    for (const session of this.sessions.values()) session.close();
+  /** Ends every shell, and resolves once they are gone. */
+  async closeAll(): Promise<void> {
+    await Promise.all(Array.from(this.sessions.values(), (session) => session.end()));
     this.sessions.clear();
   }
 }
@@ -394,6 +395,24 @@ export class NativeTerminalSession {
     }, 250);
     timer.unref?.();
     return true;
+  }
+
+  /** Closes the shell and waits for its exit. One that holds on is killed. */
+  async end(): Promise<void> {
+    if (this.exited) return;
+    let timer: NodeJS.Timeout | undefined;
+    const gone = new Promise<void>((resolveGone) => {
+      this.subscribe((event) => {
+        if (event.type === "exit") resolveGone();
+      });
+      timer = setTimeout(() => {
+        this.killChild("SIGKILL");
+        timer = setTimeout(resolveGone, 500);
+      }, 1_500);
+    });
+    this.close();
+    await gone;
+    clearTimeout(timer);
   }
 
   private emit(event: NativeTerminalEvent): void {

@@ -180,6 +180,8 @@ export class TerminalService {
   private readonly environment: string | undefined;
   private readonly noNative: boolean;
   private nativeAuditFailures = 0;
+  /** Events on their way to the log. */
+  private readonly nativeAudits = new Set<Promise<void>>();
 
   get nativeAuditStatus(): { degraded: boolean; failures: number } {
     return { degraded: this.nativeAuditFailures > 0, failures: this.nativeAuditFailures };
@@ -421,13 +423,24 @@ export class TerminalService {
       ...(opts.exitCode !== undefined ? { exitCode: opts.exitCode } : {}),
       result: opts.result ?? "success",
     };
-    await writer.append(record).catch((err: unknown) => {
-      this.nativeAuditFailures++;
-      const detail = (err as Error)?.message ?? String(err);
-      process.stderr.write(
-        `openlogs: failed to record native terminal event — audit trail may be incomplete (${detail})\n`,
-      );
-    });
+    const written = writer.append(record).then(
+      () => undefined,
+      (err: unknown) => {
+        this.nativeAuditFailures++;
+        const detail = (err as Error)?.message ?? String(err);
+        process.stderr.write(
+          `openlogs: failed to record native terminal event — audit trail may be incomplete (${detail})\n`,
+        );
+      },
+    );
+    this.nativeAudits.add(written);
+    await written;
+    this.nativeAudits.delete(written);
+  }
+
+  /** Resolves once every native terminal event so far is in the log. */
+  async nativeAuditsWritten(): Promise<void> {
+    await Promise.all(this.nativeAudits);
   }
 
   private makeContext(

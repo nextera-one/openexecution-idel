@@ -75,6 +75,7 @@ public final class CommandBox {
       PageApi.focus("input");
     });
     Composables.useEventBus("idel.batch").on(event -> { toggleBatch(); });
+    Composables.useEventBus("idel.mode").on(event -> { Timers.setTimeout(() -> { previewRisk(); }, 0); });
     // What comes next depends on what has just been recorded.
     Composables.useEventBus("idel.logs").on(event -> { suggest(); });
   }

@@ -254,6 +254,11 @@ body.effect-pulse .native-xterm {
   box-sizing: border-box;
 }
 
+/* Many rules below set display, which would show what the page has hidden. */
+[hidden] {
+  display: none !important;
+}
+
 html,
 body {
   margin: 0;
@@ -2674,7 +2679,7 @@ body.logs-hidden .term-side {
 .auto-approve-risk-toggle {
   justify-content: flex-end;
 }
-.auto-approve-patterns {
+:is(textarea.auto-approve-patterns, .auto-approve-patterns textarea) {
   width: 100%;
   min-height: 5.9rem;
   resize: vertical;
@@ -2688,7 +2693,7 @@ body.logs-hidden .term-side {
   font-size: 0.78rem;
   line-height: 1.45;
 }
-.auto-approve-patterns:focus {
+:is(textarea.auto-approve-patterns, .auto-approve-patterns textarea):focus {
   border-color: color-mix(in srgb, var(--accent) 70%, var(--border));
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 18%, transparent);
 }
@@ -2972,6 +2977,10 @@ body.logs-hidden .term-side {
   grid-template-columns: 6.2rem minmax(0, 1fr);
   gap: 0.55rem;
   align-items: start;
+}
+.dictionary-internal {
+  color: var(--fg-dim);
+  font-size: 0.82rem;
 }
 .dictionary-mapping-current {
   border-left: 3px solid var(--accent);

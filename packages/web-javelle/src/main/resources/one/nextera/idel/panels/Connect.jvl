@@ -111,6 +111,10 @@ public final class Connect {
   }
 
   public void copyTunnel() {
+    if (Stores.use("settings").get().blockCopy) {
+      tell("Copy is blocked by Preferences.", "");
+      return;
+    }
     PageApi.copy(tunnel(), done -> { tell(done ? "SSH command copied." : tunnel(), done ? "ok" : ""); });
   }
 

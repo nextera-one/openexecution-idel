@@ -3,6 +3,7 @@
 import { normalizeApiBase } from "../api-client.js";
 import { currentApiLabel } from "./api.js";
 import { refreshLogs } from "./audit-log.js";
+import { clipboardCopyBlocked, writeClipboardText } from "./clipboard.js";
 import { loadDictionary } from "./dictionary.js";
 import { $ } from "./dom.js";
 import { fetchHealth, refreshServerHealth } from "./health.js";
@@ -90,6 +91,8 @@ async function applyConnectDialog() {
     shared.remoteApiAuthToken = previousToken;
     if (shared.apiBaseUrl) storageSet(API_BASE_KEY, shared.apiBaseUrl);
     else storageRemove(API_BASE_KEY);
+    // The page showed the failed server as offline; the one before is back.
+    await refreshServerHealth().catch(() => undefined);
     setConnectStatus(`Connection failed: ${err?.message ?? String(err)}`, "err");
   }
 }
@@ -145,8 +148,12 @@ function updateConnectSshCommand() {
 async function copyConnectSsh() {
   const value = String(connectSshCommand?.value || connectSshCommand?.textContent || "");
   if (!value) return;
+  if (clipboardCopyBlocked()) {
+    setConnectStatus("Copy is blocked by Preferences.", "");
+    return;
+  }
   try {
-    await navigator.clipboard.writeText(value);
+    await writeClipboardText(value);
     setConnectStatus("SSH command copied.", "ok");
   } catch {
     setConnectStatus(value, "");

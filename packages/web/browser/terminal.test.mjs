@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
 
@@ -108,7 +108,7 @@ describe("web terminal", { concurrency: 4 }, () => {
 
     await input.fill("create.folder name=a");
     await input.fill("read");
-    await shows("");
+    await shows(".file");
     await input.fill("touch notes.md");
     await shows("  ⇥ create.file name=notes.md");
     await input.press("Tab");
@@ -299,6 +299,107 @@ describe("web terminal", { concurrency: 4 }, () => {
     assert.equal(await input.inputValue(), "");
   });
 
+  check("copies nothing when told to", { context: { permissions: ["clipboard-read", "clipboard-write"] } }, async ({ page, run }) => {
+    const copied = () => page.evaluate(() => navigator.clipboard.readText());
+    const copy = page.locator(".line.cmd", { hasText: "show.path" }).last().getByRole("button", { name: /^(Copy|Copied|Blocked)$/ });
+    await run("show.path");
+    await copy.click();
+    await page.waitForFunction(async () => (await navigator.clipboard.readText()).includes("show.path"));
+    await page.evaluate(async () => {
+      await navigator.clipboard.writeText("before");
+      localStorage.setItem("idel.blockCopy", "true");
+    });
+    await page.reload();
+    await page.waitForFunction(() => document.body.classList.contains("copy-blocked"));
+    await run("show.path");
+    await copy.click();
+    await visible(page.getByText("Copy is blocked by Preferences.").first());
+    await page.click("#actions-menu-open");
+    await page.click("#search-open");
+    await page.fill("#search-input", "show.path");
+    await page.locator("#search-dialog").getByRole("button", { name: "Copy", exact: true }).first().click();
+    await visible(page.locator("#search-dialog").getByRole("button", { name: "Blocked", exact: true }).first());
+    await page.keyboard.press("Escape");
+    await page.click("#connect-open");
+    await page.click("#connect-copy-ssh");
+    await visible(page.locator("#connect-status", { hasText: "Copy is blocked by Preferences." }));
+    assert.equal(await copied(), "before");
+  });
+
+  check("works with another server", {}, async ({ page, run, results, server, cwd, problems }) => {
+    const other = await openTerminal(browser, { server: { cors: true }, files: { "other.txt": "from the other server" } });
+    try {
+      const open = async (url, token) => {
+        await page.click("#connect-open");
+        await visible(page.locator("#connect-status", { hasText: "Current:" }));
+        await page.fill("#connect-url", url);
+        await page.fill("#connect-token", token);
+      };
+      await open("http://", "");
+      await page.click("#connect-apply");
+      await visible(page.locator("#connect-status", { hasText: "Invalid server URL." }));
+      await page.fill("#connect-url", "http://127.0.0.1:9");
+      await page.click("#connect-apply");
+      await visible(page.locator("#connect-status", { hasText: "Connection failed:" }));
+      await visible(page.locator("#status", { hasText: "online" }));
+      await page.keyboard.press("Escape");
+      // The browser itself reports the port it refused.
+      assert.deepEqual(problems.splice(0).filter((problem) => !problem.includes("127.0.0.1:9/")), []);
+
+      await open(other.server.url, other.server.authToken);
+      await page.click("#connect-test");
+      await visible(page.locator("#connect-status", { hasText: "OK: idel" }));
+      await page.click("#connect-apply");
+      await visible(page.locator(".line", { hasText: `Connected IDEL terminal to ${other.server.url}` }));
+      await run("read.file name=other.txt");
+      await visible(results.filter({ hasText: "from the other server" }));
+      assert.ok(!(await page.evaluate(() => JSON.stringify(localStorage))).includes(other.server.authToken));
+
+      await page.click("#connect-open");
+      await page.click("#connect-reset");
+      await visible(page.locator("#connect-status", { hasText: "Using local IDEL server." }));
+      await page.keyboard.press("Escape");
+      await writeFile(join(cwd, "own.txt"), "from its own server");
+      await run("read.file name=own.txt");
+      await visible(results.filter({ hasText: "from its own server" }));
+      assert.notEqual(server.url, other.server.url);
+    } finally {
+      await other.close();
+    }
+  });
+
+  check("shows what it learned from a program", {
+    server: {
+      learn: async ({ cli, write }) => {
+        if (cli === "gone") throw new Error("gone is not installed");
+        return {
+          cli,
+          accepted: 1,
+          rejected: 1,
+          commands: [
+            { id: "show.tool", accepted: true, risk: "LOW", summary: "Shows the tool" },
+            { id: "break.tool", accepted: false, errors: ["unsafe id"], verification: { failures: ["no example"] } },
+          ],
+          ...(write ? { path: "/custom/tool" } : {}),
+        };
+      },
+    },
+  }, async ({ page, run, problems }) => {
+    const shown = (text) => visible(page.locator(".line", { hasText: text }).last());
+    await run("learn tool");
+    await shown("Learned tool (1 accepted, 1 rejected)");
+    await shown("✓ show.tool [LOW] Shows the tool");
+    await shown("✗ break.tool unsafe id");
+    await shown("· no example");
+    await shown("Preview only. Re-run with --write to save 1 command(s).");
+    await run("learn.cli cli=tool write=true");
+    await shown("wrote and loaded 1 learned command(s) from /custom/tool");
+    await run("learn gone");
+    await shown("Learn error: gone is not installed");
+    // The browser itself reports the refused request.
+    assert.equal(problems.splice(0).filter((problem) => !problem.includes("/api/learn")).length, 0);
+  });
+
   check("explains commands that lack a value", {}, async ({ page, run }) => {
     for (const [command, reply] of [["learn.cli", "Usage: learn <cli>"], ["ask.ai", "Usage: ask.ai"], ["open.editor", "open.editor requires"], ["run.workflow name=gone", "No workflow named gone."]]) {
       await run(command);
@@ -415,6 +516,40 @@ describe("native shell", { skip: process.platform === "win32" && "needs a POSIX 
     await page.keyboard.press("Enter");
     await showing(page, "$((30+3))33");
     assert.equal(await page.locator("#paste-confirm-dialog:visible").count(), 0);
+  });
+
+  check("shows one tab at a time", { native: true, files: { "note.txt": "one\n" } }, async ({ page, run, input }) => {
+    await run("open.editor file=note.txt");
+    const editor = page.locator("textarea:not(#input)").first();
+    await visible(editor);
+    await page.click("#new-native-terminal");
+    await visible(page.locator(".native-status-pill.running"));
+    await hidden(editor);
+    await page.getByRole("tab", { name: "Terminal 1" }).click();
+    await visible(input);
+    await hidden(editor);
+    await hidden(page.locator(".native-status-pill"));
+  });
+
+  check("finds its shell again after a reload", { native: true }, async ({ page }) => {
+    const type = async (text) => {
+      await page.locator(".term-output:not([hidden]) .xterm-screen").click();
+      await page.keyboard.type(text);
+    };
+    await page.click("#new-native-terminal");
+    await visible(page.locator(".native-status-pill.running"));
+    await type("KEPT=$((40+2)); echo set-$KEPT\n");
+    await showing(page, "set-42");
+    await page.reload();
+    await visible(page.locator("#input"));
+    await page.click("#actions-menu-open");
+    await page.click("#native-sessions-open");
+    const listed = page.locator("#native-sessions-list > *");
+    await visible(listed.filter({ hasText: "server" }));
+    await listed.getByRole("button", { name: "Attach", exact: true }).click();
+    await visible(page.locator(".native-status-pill.running"));
+    await type("echo kept-$KEPT\n");
+    await showing(page, "kept-42");
   });
 
   check("restarts, lists and ends shells", { native: true }, async ({ page }) => {

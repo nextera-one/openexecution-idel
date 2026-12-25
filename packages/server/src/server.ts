@@ -289,15 +289,17 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     url,
     port: addr.port,
     ...(apiAuthToken ? { authToken: apiAuthToken } : {}),
-    close: () => {
+    close: async () => {
       // Release any parked approvals (deny) so suspended agent loops unwind
       // instead of keeping handles open across shutdown.
       approvals.cancelAll();
       runApprovals.cancelAll();
-      nativeTerminals.closeAll();
-      return new Promise<void>((resolveClose, reject) =>
+      const closed = new Promise<void>((resolveClose, reject) =>
         httpServer.close((err) => (err ? reject(err) : resolveClose())),
       );
+      // The process may end right after this, so the shells' exits must be logged by then.
+      await Promise.all([nativeTerminals.closeAll(), closed]);
+      await service.nativeAuditsWritten();
     },
   };
 }

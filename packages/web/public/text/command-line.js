@@ -327,3 +327,14 @@ export function planLine(plan) {
   if (plan.command === "@node") return plan.describe || "";
   return [plan.command, ...(plan.argv ?? [])].join(" ");
 }
+
+/** The values an audit record ran with. */
+export function recordValues(record) {
+  return JSON.stringify(record.ast?.params || {});
+}
+
+/** The command of an audit record, with the values it ran with. */
+export function recordLine(record) {
+  const params = Object.entries(record.ast?.params || {}).map(([key, value]) => ` ${key}=${JSON.stringify(value)}`);
+  return (record.command || record.ast?.command || "command") + params.join("");
+}

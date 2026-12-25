@@ -29,7 +29,7 @@ export function launchBrowser() {
  * is a script, so no test needs a key or the network.
  */
 export async function openTerminal(browser, options = {}) {
-  const { agent, files = {}, policy = defaultPolicy(), context: contextOptions, native = false } = options;
+  const { agent, files = {}, policy = defaultPolicy(), context: contextOptions, native = false, server: serverOptions = {} } = options;
   // Not the temp folder: on macOS writes there are HIGH risk and only dry-run.
   const cwd = await mkdtemp(join(homedir(), "idel-browser-"));
   for (const [name, content] of Object.entries(files)) await writeFile(join(cwd, name), content);
@@ -44,24 +44,43 @@ export async function openTerminal(browser, options = {}) {
     port: 0,
     staticDir: pages,
     allowNativeTerminal: native,
+    ...serverOptions,
     ...(agent ? { agents: { default: "claude-code", providers: { "claude-code": () => agent } } } : {}),
   });
 
-  const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, ...contextOptions });
-  await context.addInitScript(() => localStorage.setItem("idel.setup.dismissed", "1"));
-  const page = await context.newPage();
+  let context;
+  /** Everything that would keep the test run alive, and the workspace. */
+  const close = async () => {
+    await context?.close();
+    await server.close();
+    // The shell's exit is logged a moment after the server closes.
+    await rm(cwd, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+  };
   const problems = [];
-  page.on("pageerror", (error) => problems.push(error.stack ?? error.message));
-  page.on("console", (message) => {
-    if (message.type() === "error") problems.push(`${message.text()} ${message.location().url}`);
-  });
-  page.setDefaultTimeout(10_000);
-  await page.goto(`${server.url}/terminal.html`);
-  await page.waitForFunction(() => !/connecting/i.test(document.getElementById("status").textContent));
+  let page;
+  try {
+    context = await browser.newContext({ viewport: { width: 1280, height: 800 }, ...contextOptions });
+    await context.addInitScript(() => localStorage.setItem("idel.setup.dismissed", "1"));
+    page = await context.newPage();
+    page.on("pageerror", (error) => problems.push(error.stack ?? error.message));
+    page.on("console", (message) => {
+      if (message.type() === "error") problems.push(`${message.text()} ${message.location().url}`);
+    });
+    page.setDefaultTimeout(10_000);
+    await page.goto(`${server.url}/terminal.html`);
+    await page.waitForFunction(() => {
+      const status = document.getElementById("status");
+      return status !== null && !/connecting/i.test(status.textContent);
+    });
+  } catch (error) {
+    await close();
+    throw error;
+  }
 
   return {
     page,
     cwd,
+    server,
     /** Script errors, failed assets, and content-security violations. */
     problems,
     input: page.locator("#input"),
@@ -71,11 +90,6 @@ export async function openTerminal(browser, options = {}) {
     },
     /** Result cards in the visible tab. */
     results: page.locator(".term-output:not([hidden]) .execution-review"),
-    async close() {
-      await context.close();
-      await server.close();
-      // The shell's exit is logged a moment after the server closes.
-      await rm(cwd, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
-    },
+    close,
   };
 }

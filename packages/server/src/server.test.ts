@@ -1179,6 +1179,35 @@ describe("startServer — enabled native terminal boundary", () => {
     }
   });
 
+  it.skipIf(process.platform === "win32")("has logged the end of every shell once it is closed", async () => {
+    const dir = await sandbox();
+    const writer = new OpenLogWriter({ path: join(dir, "openlogs.jsonl"), keyPath: join(dir, "openlogs.key.json") });
+    const nativeServer = await startServer({
+      runtime: new Runtime({ registry, policy: defaultPolicy(), logWriter: writer }),
+      port: 0,
+      cwd: dir,
+      allowNativeTerminal: true,
+      nativeTerminalAuthToken: token,
+      allowedNativeShells: ["/bin/sh"],
+    });
+    const post = (path: string, body: unknown) =>
+      fetch(`${nativeServer.url}${path}`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+        body: JSON.stringify(body),
+      }).then((reply) => reply.json() as Promise<{ id: string }>);
+    await post("/api/native/start", { shell: "/bin/sh" });
+    const stubborn = await post("/api/native/start", { shell: "/bin/sh" });
+    // This one ignores the hang-up a terminal sends when it closes.
+    await post(`/api/native/${stubborn.id}/input`, { data: "trap '' HUP TERM\n" });
+    await nativeServer.close();
+
+    const commands = (await writer.read()).map((record) => record.command);
+    expect(commands.filter((command) => command === "native.terminal.start")).toHaveLength(2);
+    expect(commands.filter((command) => command === "native.terminal.exit")).toHaveLength(2);
+    expect((await writer.verify()).ok).toBe(true);
+  });
+
   it("requires authorization and rejects unallowed shells and escaped cwd", async () => {
     const dir = await sandbox();
     await writeFile(

@@ -1,5 +1,6 @@
 // The audit log side panel.
 
+import { recordLine, recordValues } from "../text/command-line.js";
 import { apiFetch } from "./api.js";
 import { $ } from "./dom.js";
 
@@ -48,7 +49,7 @@ function auditRecordNode(record) {
   const summary = document.createElement("summary");
   const command = document.createElement("span");
   command.className = "lr-cmd";
-  command.textContent = formatAuditCommand(record);
+  command.textContent = recordLine(record);
   const meta = document.createElement("span");
   meta.className = "lr-meta";
   const risk = document.createElement("span");
@@ -65,7 +66,7 @@ function auditRecordNode(record) {
   const fields = [
     ["Time", formatAuditTime(record.timestamp)],
     ["Working directory", record.cwd],
-    ["Parameters", JSON.stringify(record.ast?.params || {})],
+    ["Parameters", recordValues(record)],
     ["Policy", record.policyReason],
     ["Adapter", record.adapter || "none"],
     ["Duration", Number.isFinite(record.durationMs) ? `${record.durationMs} ms` : "—"],
@@ -79,13 +80,6 @@ function auditRecordNode(record) {
   }
   details.append(summary, body);
   return details;
-}
-
-function formatAuditCommand(record) {
-  const params = Object.entries(record.ast?.params || {})
-    .map(([key, value]) => `${key}=${JSON.stringify(value)}`)
-    .join(" ");
-  return `${record.command || record.ast?.command || "command"}${params ? ` ${params}` : ""}`;
 }
 
 function formatAuditTime(value) {

@@ -126,7 +126,7 @@ function dictionaryEntryNode(entry) {
     for (const mapping of entry.mappings) mappings.appendChild(dictionaryMappingNode(mapping));
   } else {
     const internal = document.createElement("div");
-    internal.className = "dictionary-mapping muted";
+    internal.className = "dictionary-internal";
     internal.textContent = "Runtime/internal command. No direct OS argv mapping.";
     mappings.appendChild(internal);
   }
