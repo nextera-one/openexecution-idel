@@ -2,26 +2,28 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-/** Where a build of the terminal's pages can be: in the installed package, or in a source checkout. */
+/**
+ * Where the pages of the terminal can be: in a source checkout, or in the installed package.
+ * The checkout comes first, because packaging leaves copies in it that grow old.
+ */
 const FOLDERS = {
-  standard: ["../web/", "../../web/public/"],
-  javelle: ["../web-javelle/", "../../web-javelle/dist/"],
+  javelle: ["../../web-javelle/dist/", "../web-javelle/"],
+  classic: ["../../web/public/", "../web/"],
 };
 
-const MISSING = {
-  standard: "IDEL web assets are missing. Reinstall the CLI package.",
-  javelle:
-    "The Javelle version of the terminal is not built. It is on trial and only runs from a source checkout: " +
-    "run `pnpm build:javelle` there (needs Java 21), then `idel ui --javelle` again.",
-};
+const MISSING =
+  "The pages of the terminal are missing. In a source checkout, build them with `pnpm build:javelle` (needs Java 21), " +
+  "or open the classic screens with `idel ui --classic`. Otherwise, reinstall the CLI package.";
 
-export type WebFolder = { path: string; args: string[] } | { error: string };
-
-/** The pages that `idel ui` serves, and the arguments left for the server. */
-export function webFolder(args: readonly string[], base: string | URL = import.meta.url): WebFolder {
-  const version = args.includes("--javelle") ? "javelle" : "standard";
-  const path = FOLDERS[version]
+/** The `idel serve` arguments that `idel ui` stands for. */
+export function uiArguments(
+  args: readonly string[],
+  base: string | URL = import.meta.url,
+): { args: string[] } | { error: string } {
+  const path = FOLDERS[args.includes("--classic") ? "classic" : "javelle"]
     .map((folder) => fileURLToPath(new URL(folder, base)))
     .find((folder) => existsSync(join(folder, "terminal.html")));
-  return path === undefined ? { error: MISSING[version] } : { path, args: args.filter((arg) => arg !== "--javelle") };
+  if (path === undefined) return { error: MISSING };
+  const open = args.includes("--no-open") ? [] : ["--open"];
+  return { args: ["serve", "--static", path, ...open, ...args.filter((arg) => arg !== "--classic" && arg !== "--no-open")] };
 }

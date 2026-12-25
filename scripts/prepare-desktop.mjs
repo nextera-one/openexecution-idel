@@ -22,7 +22,7 @@ await cp(deployed, join(stage, 'runtime'), { recursive: true, dereference: true,
 await rm(deployed, { recursive: true, force: true });
 // pnpm deploy is not guaranteed to run package prepack hooks.
 await cp(join(root, 'registries/core'), join(stage, 'runtime/node_modules/@openexecution/registry/registries/core'), { recursive: true });
-await cp(join(root, 'packages/web/public'), join(stage, 'runtime/web'), { recursive: true });
+for (const pages of ['web-javelle', 'web']) await cp(join(root, 'packages/cli', pages), join(stage, 'runtime', pages), { recursive: true });
 await cp(join(root, 'scripts/artifact-smoke.mjs'), join(stage, 'runtime/artifact-smoke.mjs'));
 await cp(join(root, 'desktop/main.cjs'), join(stage, 'app/main.cjs'));
 await cp(join(root, 'desktop/preload.cjs'), join(stage, 'app/preload.cjs'));

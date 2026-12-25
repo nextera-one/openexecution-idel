@@ -118,6 +118,11 @@
           "default": "",
           "markdownDescription": "Node.js executable used to start the local IDEL server. Defaults to `node` on PATH."
         },
+        "openexecutionIdel.classicTerminal": {
+          "type": "boolean",
+          "default": false,
+          "markdownDescription": "Show the earlier screens of the terminal instead of the Javelle ones. Applies the next time the extension starts the server."
+        },
         "openexecutionIdel.enableNativeTerminal": {
           "type": "boolean",
           "default": false,

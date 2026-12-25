@@ -62,7 +62,10 @@ try {
     await access(required);
   }
   await cp(join(root, "registries/core"), join(deployDir, "node_modules/@openexecution/registry/registries/core"), { recursive: true });
-  await cp(join(root, "packages/web/public"), join(deployDir, "web"), { recursive: true });
+  await import("../packages/cli/scripts/copy-web.mjs");
+  for (const pages of ["web-javelle", "web"]) {
+    await cp(join(root, "packages/cli", pages), join(deployDir, pages), { recursive: true });
+  }
   const cli = spawnSync(process.execPath, [join(deployDir, "bin/idel.js"), "version"], { cwd: out, encoding: "utf8" });
   if (cli.status !== 0 || !cli.stdout.startsWith("idel ")) throw new Error(cli.stderr || "deployed CLI failed");
   const smoke = spawnSync(process.execPath, [join(root, "scripts/artifact-smoke.mjs"), deployDir], { cwd: out, encoding: "utf8" });

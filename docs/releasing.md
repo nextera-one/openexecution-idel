@@ -5,6 +5,7 @@ release surfaces. `idel serve` is local-only; never proxy it onto the public web
 
 ## Desktop candidates
 
+Building the web terminal needs Java 21; the released packages do not.
 Run `pnpm install --frozen-lockfile`, then `pnpm desktop:package:linux`,
 `pnpm desktop:package:windows`, or `pnpm desktop:package:macos` on the matching OS.
 `desktop:prepare` builds and stages an independent runtime with a hoisted,
@@ -59,7 +60,8 @@ Use immutable version-specific URLs. A null release intentionally disables downl
 ## CLI/npm
 
 The root stays private. Fifteen workspace packages are publishable under
-@openexecution. CLI prepack includes web assets; `idel ui` opens them locally.
+@openexecution. CLI prepack builds the web terminal (needs Java 21) and includes it
+with the classic screens; `idel ui` opens them locally.
 The TPS dependency is vendored pending an upstream release. Both TPS and
 OpenLogs SDK are bundled together so the SDK resolves the fixed TPS copy
 in clean npm installations. Bundling TPS alone lets the SDK resolve broken

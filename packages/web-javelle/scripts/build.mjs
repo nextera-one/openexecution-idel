@@ -66,12 +66,14 @@ if (!page.includes("__IDEL_API_AUTH_TOKEN__") || /<script(?![^>]*\bnonce="__JAVE
 process.stdout.write(`Built ${(await readdir(dist, { recursive: true })).length} files in packages/web-javelle/dist\n`);
 
 async function checkJava() {
-  const advice = "Building the Javelle screens needs Java 21 or newer. Install it, or set JAVA_HOME.";
-  const { stderr } = await run(java, ["-version"]).catch((error) => {
-    throw new Error(`${advice} (${error.message})`, { cause: error });
-  });
-  const major = Number(/version "(\d+)/.exec(stderr)?.[1]);
-  if (!(major >= 21)) throw new Error(`${advice} Found ${stderr.split("\n").find((line) => line.includes("version")) ?? "no version"}.`);
+  const found = await run(java, ["-version"]).then(({ stderr }) => stderr, () => "");
+  if (Number(/version "(\d+)/.exec(found)?.[1]) >= 21) return;
+  const version = found.split("\n").find((line) => line.includes("version")) ?? "no Java";
+  process.stderr.write(
+    `Building the web terminal needs Java 21 or newer, and this computer has ${version}. Install it, or set JAVA_HOME.\n` +
+      "The classic screens need no Java: pnpm ui:classic\n",
+  );
+  process.exit(1);
 }
 
 async function javelle(...args) {

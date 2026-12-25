@@ -207,13 +207,25 @@ Each step is parsed, classified, policy-checked, executed, and logged as its own
 
 **Web / desktop terminal.** `idel serve` starts a local HTTP+SSE server (loopback, port 7878 by default) that exposes the same runtime — registry-driven autocomplete, risk/policy classification, and signed OpenLogs — over a small JSON API. It is the boundary the browser and Electron desktop terminal talk to; pass `--static <dir>` to also serve a built UI. All non-health API routes require a high-entropy bearer, and browser origins must match the server by default. A command typed in the GUI is audited identically to one typed at the CLI.
 
-A ready-made, dependency-free web terminal + landing page ships in `packages/web/public`. The fastest way to see it:
+A ready-made web terminal + landing page comes with it. The fastest way to see it:
 
 ```bash
 pnpm build
-pnpm ui            # opens the terminal at http://127.0.0.1:7878
-# (equivalently: idel serve --static packages/web/public)
+pnpm ui            # builds the pages (needs Java 21) and opens http://127.0.0.1:7878
+pnpm ui:classic    # the earlier screens; no Java needed
 ```
+
+The pages are a Javelle app in `packages/web-javelle`. The first build downloads the pinned Javelle tool (62 MB) and checks its SHA-256 before running it. Installed copies of IDEL contain the built pages and need no Java.
+
+**The classic screens.** The earlier version of the same terminal stays available. It uses the same server, address, and saved preferences, and passes the same browser tests.
+
+| Where | How to open it |
+| --- | --- |
+| Browser | `idel ui --classic` |
+| Desktop app | Start it with `--classic`, or put `{ "classic": true }` in its settings file `openexecution-idel-desktop/workspace.json` (keep the `workspace` entry if there is one) |
+| VS Code | Turn on `openexecutionIdel.classicTerminal` |
+
+The settings file is in `~/.config` on Linux, `~/Library/Application Support` on macOS, and `%APPDATA%` on Windows.
 
 The same-origin terminal boot page receives a generated, in-memory bearer and
 is served with `Cache-Control: no-store`; the token is never printed or exposed
@@ -258,7 +270,7 @@ to use a specific Electron executable.
 The VS Code extension lives in `packages/vscode-extension`. It contributes an
 `IDEL` activity-bar view and an `IDEL: Open Terminal` command, starts or reuses
 the same local `idel serve` process, and embeds `/terminal.html` inside a VS Code
-webview. Build the repo first with `pnpm build`, then open the extension folder
+webview. Build the repo first with `pnpm build` and `pnpm build:javelle`, then open the extension folder
 in VS Code's Extension Development Host, or install it locally with
 `scripts/install-vscode-extension.sh`,
 `scripts/install-vscode-extension-macos.command`, or
@@ -321,15 +333,6 @@ Then run `idel registry verify`. Set `IDEL_REGISTRY_TRUST_STORE` to an absolute
 team-managed trust-store path when pins are provisioned separately. Never copy
 a key from an untrusted `.sig.json`; v2 manifests intentionally contain no key,
 and v1 self-anchored manifests must be re-promoted.
-
-**The Javelle version, on trial.** The same screens also exist as a Javelle app in `packages/web-javelle`. It uses the same server, address, and saved preferences, and passes the same browser tests. From a source checkout with Java 21:
-
-```bash
-pnpm ui:javelle            # build it and open it
-idel ui --javelle          # open the last build
-```
-
-The first build downloads the pinned Javelle tool (62 MB) and checks its SHA-256 before running it. Without `--javelle`, nothing changes and no Java is needed.
 
 ---
 
@@ -469,8 +472,8 @@ parse → resolve → coerce → safety (two-phase) → policy → plan → exec
 | `packages/runtime` | Orchestrates the whole pipeline; handles native passthrough, approval, meta commands, and outcome assembly. |
 | `packages/server` | A dependency-free local HTTP+SSE boundary over the runtime (`idel serve`). Backs the web/Electron desktop terminal; every request still flows through the full safety/policy/OpenLogs pipeline. |
 | `packages/agent` | The embedded AI console: connects Claude Code, Anthropic, OpenAI, or Gemini to a constrained IDEL proposal surface, plus `idel learn` (CLI → IDEL draft). API keys live in the host process, never the browser. |
-| `packages/web` | The dependency-free static web terminal + landing page (no build step). Served by `idel serve --static`. `public/terminal.js` starts the page; each feature is a module in `public/terminal/`. |
-| `packages/web-javelle` | The same terminal built with the Javelle framework: pages in Java, a small script adapter, and the text rules and stylesheet of `packages/web`. On trial; `packages/web` stays the default. |
+| `packages/web` | The landing page and the classic screens of the terminal: dependency-free static files with no build step. `public/terminal.js` starts the page; each feature is a module in `public/terminal/`. `idel ui --classic` opens it. |
+| `packages/web-javelle` | The web terminal that `idel ui`, the desktop app, and VS Code open. Built with the Javelle framework: pages in Java, a small script adapter, and the text rules and stylesheet of `packages/web`. |
 | `packages/vscode-extension` | VS Code `.idel` coloring, shared-parser diagnostics, autocomplete, hover help, and the embedded `/terminal.html` UI. Includes local install/uninstall scripts. |
 | `packages/cli` | The `idel` executable, flag parsing, rendering, completion, the interactive terminal, `idel ask`, `idel learn`, and `idel serve`. |
 
@@ -648,9 +651,9 @@ These let CI fail closed: a blocked or approval-required command never returns `
 pnpm test           # Vitest suite plus the desktop shell tests
 pnpm lint           # oxlint with type information; warnings fail
 pnpm typecheck      # full TypeScript project build/type-check
-pnpm test:browser   # the web terminal in Chrome, against a real server
-pnpm test:browser:javelle   # the same tests on the Javelle version, after pnpm build:javelle
-pnpm check:web      # static UI syntax, imports, CSP hygiene, duplicate-id, and button checks
+pnpm test:browser   # the web terminal in Chrome, against a real server; run pnpm build:javelle first
+pnpm test:browser:classic   # the same tests on the classic screens
+pnpm check:web      # classic screens: static UI syntax, imports, CSP hygiene, duplicate-id, and button checks
 pnpm check:package  # bundled OpenLogs package + self-contained CLI deploy artifact
 ```
 

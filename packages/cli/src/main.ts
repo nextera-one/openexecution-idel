@@ -37,17 +37,17 @@ import { HELP_TEXT, VERSION } from "./help.js";
 import { runPackageCommand } from "./package-command.js";
 import { runUniversalCommand } from "./universal-command.js";
 import { loadStructureExecutionPlan } from "./structure-runner.js";
-import { webFolder } from "./web-folder.js";
+import { uiArguments } from "./web-folder.js";
 
 /** Process entry point. Returns the desired process exit code. */
 export async function main(argv: string[]): Promise<number> {
   if (argv[0] === "ui") {
-    const web = webFolder(argv.slice(1));
-    if ("error" in web) {
-      process.stderr.write(`${web.error}\n`);
+    const serve = uiArguments(argv.slice(1));
+    if ("error" in serve) {
+      process.stderr.write(`${serve.error}\n`);
       return 1;
     }
-    argv = ["serve", "--static", web.path, "--open", ...web.args];
+    argv = serve.args;
   }
   let inv;
   try {

@@ -5,7 +5,7 @@ import { pathToFileURL } from "node:url";
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { webFolder } from "./web-folder.js";
+import { uiArguments } from "./web-folder.js";
 
 let root: string;
 let base: URL;
@@ -23,23 +23,35 @@ async function pages(folder: string): Promise<string> {
 }
 
 describe("the pages idel ui serves", () => {
-  it("takes the bundled pages before those of the checkout", async () => {
-    const source = await pages("web/public");
-    expect(webFolder(["--port", "0"], base)).toEqual({ path: source, args: ["--port", "0"] });
-    const bundled = await pages("cli/web");
-    expect(webFolder([], base)).toEqual({ path: bundled, args: [] });
-  });
-
-  it("takes the Javelle version only when asked to", async () => {
-    const standard = await pages("web/public");
+  it("opens the Javelle pages, and the classic ones when asked to", async () => {
     const javelle = await pages("web-javelle/dist");
-    expect(webFolder([], base)).toEqual({ path: standard, args: [] });
-    expect(webFolder(["--port", "0", "--javelle"], base)).toEqual({ path: javelle, args: ["--port", "0"] });
+    const classic = await pages("web/public");
+    expect(uiArguments([], base)).toEqual({ args: ["serve", "--static", javelle, "--open"] });
+    expect(uiArguments(["--port", "0", "--classic"], base)).toEqual({
+      args: ["serve", "--static", classic, "--open", "--port", "0"],
+    });
   });
 
-  it("says how to get pages that are missing", async () => {
-    expect(webFolder([], base)).toEqual({ error: expect.stringContaining("Reinstall") });
+  it("finds both in an installed package", async () => {
+    const javelle = await pages("cli/web-javelle");
+    const classic = await pages("cli/web");
+    expect(uiArguments([], base)).toEqual({ args: ["serve", "--static", javelle, "--open"] });
+    expect(uiArguments(["--classic"], base)).toEqual({ args: ["serve", "--static", classic, "--open"] });
+  });
+
+  it("takes the pages of a checkout before the copies that packaging left there", async () => {
+    await pages("cli/web-javelle");
+    const built = await pages("web-javelle/dist");
+    expect(uiArguments([], base)).toEqual({ args: ["serve", "--static", built, "--open"] });
+  });
+
+  it("opens no browser when another program shows the pages", async () => {
+    const javelle = await pages("web-javelle/dist");
+    expect(uiArguments(["--no-open", "--port", "0"], base)).toEqual({ args: ["serve", "--static", javelle, "--port", "0"] });
+  });
+
+  it("never opens the other version unasked", async () => {
     await pages("web/public");
-    expect(webFolder(["--javelle"], base)).toEqual({ error: expect.stringContaining("pnpm build:javelle") });
+    expect(uiArguments([], base)).toEqual({ error: expect.stringMatching(/pnpm build:javelle.*idel ui --classic/) });
   });
 });

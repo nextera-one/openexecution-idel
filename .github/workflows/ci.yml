@@ -37,6 +37,19 @@ jobs:
           node-version: ${{ matrix.node }}
           cache: pnpm
 
+      - name: Set up Java
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+
+      # The build compares the checksum of the tool on every run, cached or not.
+      - name: Keep the Javelle tool
+        uses: actions/cache@v6
+        with:
+          path: packages/web-javelle/.build/tool
+          key: javelle-tool-${{ runner.os }}-${{ hashFiles('packages/web-javelle/javelle.tool.json') }}
+
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
@@ -73,9 +86,9 @@ jobs:
           pnpm check:vscode
 
       # GitHub's Ubuntu runners come with Chrome.
-      - name: Test the web terminal in a browser
+      - name: Test the classic screens in a browser
         if: matrix.os == 'ubuntu-latest' && matrix.node == 24
-        run: pnpm test:browser
+        run: pnpm test:browser:classic
 
       - name: Check publishable OpenLogs artifact
         run: pnpm check:package
@@ -93,8 +106,8 @@ jobs:
       - name: Smoke test (CLI + signed OpenLogs)
         run: pnpm smoke
 
-  # The version of the web terminal built with Javelle, on trial beside today's.
-  # It must pass the same browser tests. GitHub's runners come with Chrome.
+  # The web terminal that opens by default. The classic screens pass the same
+  # browser tests in the job above. GitHub's runners come with Chrome.
   javelle-terminal:
     name: Javelle terminal (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
@@ -147,4 +160,4 @@ jobs:
           done
 
       - name: Test in a browser
-        run: pnpm test:browser:javelle
+        run: pnpm test:browser

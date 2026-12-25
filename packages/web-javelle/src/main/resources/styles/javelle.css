@@ -50,7 +50,7 @@ j-page,
   white-space: nowrap;
 }
 
-/* A panel is a cover over the whole page, with today's dialog box in the middle. */
+/* A panel is a cover over the whole page, with the dialog box of the shared stylesheet in the middle. */
 .panel-cover,
 .menu-cover {
   position: fixed;

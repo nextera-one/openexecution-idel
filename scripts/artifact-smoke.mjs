@@ -7,7 +7,7 @@ import { pathToFileURL } from 'node:url';
 // This file is also included in desktop artifacts, where Electron's utility
 // process runs it with its own Node runtime and no workspace dependencies.
 const root = resolve(process.argv[2] ?? '.');
-const webDir = existsSync(join(root, 'web/terminal.html')) ? join(root, 'web') : join(root, 'node_modules/@openexecution/cli/web');
+const cli = existsSync(join(root, 'web-javelle/terminal.html')) ? root : join(root, 'node_modules/@openexecution/cli');
 const sandbox = await mkdtemp(join(tmpdir(), 'idel-artifact-'));
 try {
   const { Runtime } = await import(pathToFileURL(join(root, 'node_modules/@openexecution/runtime/dist/index.js')).href);
@@ -16,7 +16,7 @@ try {
   const { startServer } = await import(pathToFileURL(join(root, 'node_modules/@openexecution/server/dist/index.js')).href);
   const writer = new OpenLogWriter({ path: join(sandbox, 'audit.jsonl'), keyPath: join(sandbox, 'key.json') });
   const runtime = await Runtime.withCore({ policy: defaultPolicy(), logWriter: writer });
-  const server = await startServer({ runtime, cwd: sandbox, port: 0, staticDir: webDir });
+  const server = await startServer({ runtime, cwd: sandbox, port: 0, staticDir: join(cli, 'web-javelle') });
   try {
     const page = await fetch(server.url + '/terminal.html');
     assert.equal(page.status, 200);
@@ -30,12 +30,19 @@ try {
     const verification = await writer.verify();
     assert.equal(verification.ok, true);
     assert.ok(verification.records >= 1);
-    const html = await (await fetch(server.url + '/terminal.html')).text();
-    const assets = [...html.matchAll(/(?:src|href)="([^"#]+\.(?:js|css))"/g)].map(m => m[1]);
-    for (const asset of assets) assert.equal((await fetch(new URL(asset, server.url))).status, 200, asset);
-    console.log('artifact smoke: authenticated UI, registry, execution, and signed logs passed');
+    await checkAssets(server.url);
+    const classic = await startServer({ runtime, cwd: sandbox, port: 0, staticDir: join(cli, 'web') });
+    try { await checkAssets(classic.url); } finally { await classic.close(); }
+    console.log('artifact smoke: authenticated UI, classic UI, registry, execution, and signed logs passed');
   } finally { await server.close(); }
 } finally { await rm(sandbox, { recursive: true, force: true }); }
+/** Every script and stylesheet that the terminal page names is there. */
+async function checkAssets(url) {
+  const html = await (await fetch(url + '/terminal.html')).text();
+  const assets = [...html.matchAll(/(?:src|href)="([^"#]+\.(?:js|css))"/g)].map(m => m[1]);
+  assert.ok(assets.length > 1, 'the terminal page names its scripts and stylesheets');
+  for (const asset of assets) assert.equal((await fetch(new URL(asset, url))).status, 200, asset);
+}
 // Electron utility processes retain their parent message port after module
 // evaluation, so signal completion explicitly after all server/file cleanup.
 if (process.parentPort) process.exit(0);

@@ -322,7 +322,7 @@ class IdelServerManager {
     const terminalUrl = new URL("/terminal.html", baseUrl);
     if (!(await isHttpOk(terminalUrl))) {
       throw new Error(
-        `IDEL server is reachable at ${baseUrl.origin}, but /terminal.html is not available. Start it with \`idel serve --static packages/web/public\`.`,
+        `IDEL server is reachable at ${baseUrl.origin}, but /terminal.html is not available. Start it with \`idel ui\`.`,
       );
     }
     return terminalUrl;
@@ -350,7 +350,7 @@ class IdelServerManager {
 
     if (!config.manageServer) {
       throw new Error(
-        "No IDEL server is reachable. Start `idel serve --static packages/web/public`, set openexecutionIdel.serverUrl, or enable openexecutionIdel.manageServer.",
+        "No IDEL server is reachable. Start `idel ui`, set openexecutionIdel.serverUrl, or enable openexecutionIdel.manageServer.",
       );
     }
 
@@ -364,13 +364,19 @@ class IdelServerManager {
 
     const root = findIdelRoot(config.sourceRoot, this.context.extensionPath);
     const idelBin = path.join(root, "packages", "cli", "bin", "idel.js");
-    const staticDir = path.join(root, "packages", "web", "public");
+    const staticDir = config.classicTerminal
+      ? path.join(root, "packages", "web", "public")
+      : path.join(root, "packages", "web-javelle", "dist");
     const cliDist = path.join(root, "packages", "cli", "dist", "main.js");
     if (!existsSync(idelBin)) {
       throw new Error(`Could not find IDEL CLI at ${idelBin}. Set openexecutionIdel.sourceRoot to the checkout root.`);
     }
-    if (!existsSync(staticDir)) {
-      throw new Error(`Could not find IDEL web assets at ${staticDir}. Set openexecutionIdel.sourceRoot to the checkout root.`);
+    if (!existsSync(path.join(staticDir, "terminal.html"))) {
+      throw new Error(
+        config.classicTerminal
+          ? `Could not find IDEL web assets at ${staticDir}. Set openexecutionIdel.sourceRoot to the checkout root.`
+          : `The IDEL terminal is not built yet. Run \`pnpm build:javelle\` in ${root} (needs Java 21), or turn on openexecutionIdel.classicTerminal for the earlier screens. Then run "IDEL: Start Local Server" again.`,
+      );
     }
     if (!existsSync(cliDist)) {
       throw new Error(
@@ -596,7 +602,7 @@ function errorHtml(message) {
   <main>
     <h1>IDEL terminal is not ready</h1>
     <p>${escapeHtml(message)}</p>
-    <p>Build this checkout with <code>pnpm build</code>, then start the embedded terminal again. If you already run <code>idel serve</code>, set <code>openexecutionIdel.serverUrl</code> to that local URL.</p>
+    <p>Build this checkout with <code>pnpm build</code> and <code>pnpm build:javelle</code>, then start the embedded terminal again. If you already run <code>idel serve</code>, set <code>openexecutionIdel.serverUrl</code> to that local URL.</p>
     <div class="actions">
       <button type="button" data-command="start">Start Server</button>
       <button class="secondary" type="button" data-command="refresh">Retry</button>
@@ -629,6 +635,7 @@ function readConfig(extensionPath) {
       process.env.IDEL_NODE_BIN ||
       readInstalledNodePath(extensionPath) ||
       findNodeExecutable(),
+    classicTerminal: Boolean(cfg.get("classicTerminal", false)),
     enableNativeTerminal: Boolean(cfg.get("enableNativeTerminal", true)),
     extraServeArgs: normalizeStringArray(cfg.get("extraServeArgs", [])),
   };

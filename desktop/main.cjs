@@ -7,6 +7,7 @@ let child;
 let origin;
 let quitting = false;
 let workspace;
+let settings = {};
 const resources = app.isPackaged ? process.resourcesPath : join(__dirname, '../dist/desktop-stage');
 const runtime = join(resources, 'runtime');
 const settingsPath = () => join(app.getPath('userData'), 'workspace.json');
@@ -35,8 +36,8 @@ async function start() {
   }
   workspace = join(app.getPath('documents'), 'IDEL');
   try {
-    const saved = JSON.parse(await readFile(settingsPath(), 'utf8'));
-    if (typeof saved.workspace === 'string') workspace = saved.workspace;
+    settings = { ...JSON.parse(await readFile(settingsPath(), 'utf8')) };
+    if (typeof settings.workspace === 'string') workspace = settings.workspace;
   } catch { /* first launch */ }
   await mkdir(workspace, { recursive: true });
   win = new BrowserWindow({
@@ -86,14 +87,16 @@ async function chooseWorkspace() {
     if (confirmation.response !== 0) return;
     workspace = selection.filePaths[0];
     await mkdir(app.getPath('userData'), { recursive: true });
-    await writeFile(settingsPath(), JSON.stringify({ workspace }), { mode: 0o600 });
+    await writeFile(settingsPath(), JSON.stringify({ ...settings, workspace }), { mode: 0o600 });
     app.relaunch(); app.quit();
   } finally { choosingWorkspace = false; }
 }
 
 async function startRuntime() {
   // Electron supplies Node in a utility process; users need no system Node or checkout.
-  child = utilityProcess.fork(join(runtime, 'bin/idel.js'), ['serve', '--static', join(runtime, 'web'), '--port', '0'], {
+  // The classic screens open with --classic, or always with "classic": true in the settings file.
+  const classic = process.argv.includes('--classic') || settings.classic === true;
+  child = utilityProcess.fork(join(runtime, 'bin/idel.js'), ['ui', '--no-open', '--port', '0', ...(classic ? ['--classic'] : [])], {
     cwd: workspace, stdio: 'pipe', serviceName: 'IDEL local runtime',
   });
   let output = '';

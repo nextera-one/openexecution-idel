@@ -37,6 +37,7 @@ From the repository root:
 ```sh
 pnpm install
 pnpm build
+pnpm build:javelle   # the terminal pages; needs Java 21
 cd packages/vscode-extension
 npm run check
 ```
@@ -47,8 +48,11 @@ Development Host`.
 By default the extension auto-detects the repository root and starts:
 
 ```sh
-node packages/cli/bin/idel.js serve --static packages/web/public --port 7878
+node packages/cli/bin/idel.js serve --static packages/web-javelle/dist --port 7878
 ```
+
+Turn on `openexecutionIdel.classicTerminal` to show the earlier screens from
+`packages/web/public` instead. They need no Java.
 
 Raw native shell tabs are disabled by default because they bypass IDEL command
 policy. Enable `openexecutionIdel.enableNativeTerminal` only when you need them.

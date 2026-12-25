@@ -24,25 +24,32 @@ if (args.help) {
 resolveElectronBinary();
 const outDir = resolve(ROOT, args.out ?? DEFAULT_OUT);
 const platforms = platformList(args.platform ?? "all");
-const staticDir = join(ROOT, "packages", "web", "public");
+/** The pages each app folder gets: the Javelle ones, and the classic ones for --classic. */
+const pages = {
+  web: join(ROOT, "packages", "web-javelle", "dist"),
+  "web-classic": join(ROOT, "packages", "web", "public"),
+};
 const idelBin = join(ROOT, "packages", "cli", "bin", "idel.js");
 const idelDist = join(ROOT, "packages", "cli", "dist", "main.js");
 
 if (!args.skipBuild) {
   runPnpm(["build"]);
+  runPnpm(["build:javelle"]);
 }
 runNodeScript(join(ROOT, "scripts", "sync-xterm-assets.mjs"));
 
 if (!existsSync(idelBin) || !existsSync(idelDist)) {
   fail("desktop build requires the CLI build output; run `pnpm build` first.");
 }
-if (!existsSync(join(staticDir, "terminal.html"))) {
-  fail(`desktop build could not find terminal assets at ${staticDir}`);
+for (const folder of Object.values(pages)) {
+  if (!existsSync(join(folder, "terminal.html"))) {
+    fail(`desktop build could not find terminal assets at ${folder}; run \`pnpm build:javelle\` first.`);
+  }
 }
 
 await mkdir(outDir, { recursive: true });
 for (const platform of platforms) {
-  await buildPlatform(platform, outDir, staticDir);
+  await buildPlatform(platform, outDir);
 }
 
 console.log(`desktop: built Electron ${platforms.join(", ")} into ${relative(outDir)}`);
@@ -99,15 +106,15 @@ function platformList(raw) {
   fail(`unsupported desktop platform: ${raw}`);
 }
 
-async function buildPlatform(platform, baseOut, sourceStaticDir) {
+async function buildPlatform(platform, baseOut) {
   const target = join(baseOut, platform);
   await rm(target, { recursive: true, force: true });
   await mkdir(target, { recursive: true });
 
   if (platform === "macos") {
-    await buildMacos(target, sourceStaticDir);
+    await buildMacos(target);
   } else {
-    await buildElectronApp(join(target, "app"), sourceStaticDir, platform);
+    await buildElectronApp(join(target, "app"), platform);
     await writeLauncher(target, platform);
     if (platform === "linux") await writeLinux(target);
     if (platform === "windows") await writeWindows(target);
@@ -116,14 +123,14 @@ async function buildPlatform(platform, baseOut, sourceStaticDir) {
   console.log(`desktop: Electron ${platform} -> ${relative(target)}`);
 }
 
-async function buildMacos(target, sourceStaticDir) {
+async function buildMacos(target) {
   const appRoot = join(target, `${APP_NAME}.app`);
   const contents = join(appRoot, "Contents");
   const resources = join(contents, "Resources");
   const macos = join(contents, "MacOS");
   await mkdir(resources, { recursive: true });
   await mkdir(macos, { recursive: true });
-  await buildElectronApp(join(resources, "app"), sourceStaticDir, "macos");
+  await buildElectronApp(join(resources, "app"), "macos");
   await writeLauncher(resources, "macos");
   await writeFile(join(contents, "Info.plist"), macInfoPlist(), "utf8");
   const executable = join(macos, "openexecution-idel");
@@ -131,13 +138,11 @@ async function buildMacos(target, sourceStaticDir) {
   await chmod(executable, 0o755);
 }
 
-async function buildElectronApp(appDir, sourceStaticDir, platform) {
+async function buildElectronApp(appDir, platform) {
   await mkdir(appDir, { recursive: true });
-  await cp(sourceStaticDir, join(appDir, "web"), {
-    recursive: true,
-    force: true,
-    dereference: true,
-  });
+  for (const [folder, source] of Object.entries(pages)) {
+    await cp(source, join(appDir, folder), { recursive: true, force: true, dereference: true });
+  }
   await writeFile(join(appDir, "package.json"), electronAppPackage(platform), "utf8");
   await writeFile(join(appDir, "main.mjs"), electronMainSource(), "utf8");
   await writeFile(join(appDir, "preload.mjs"), electronPreloadSource(), "utf8");
@@ -188,6 +193,7 @@ Requirements:
 Runtime knobs:
   IDEL_DESKTOP_PORT=9000     use another local port
   IDEL_ELECTRON_BIN=/path    use a specific Electron executable
+  --classic                  open the earlier screens
 
 The launcher starts idel serve on loopback, then opens the bundled terminal UI
 in an Electron desktop window. Commands still flow through the normal
@@ -452,7 +458,7 @@ import { fileURLToPath } from "node:url";
 
 const CONFIG = ${JSON.stringify(config, null, 2)};
 const here = dirname(fileURLToPath(import.meta.url));
-const staticDir = resolve(here, "web");
+const staticDir = resolve(here, process.argv.includes("--classic") ? "web-classic" : "web");
 const desktopUrl = process.env.IDEL_DESKTOP_URL || "";
 let mainWindow = null;
 let server = null;
@@ -677,7 +683,7 @@ function stopServer() {
 }
 
 function userArgs() {
-  return process.argv.slice(2).filter((arg) => arg !== "--");
+  return process.argv.slice(2).filter((arg) => arg !== "--" && arg !== "--classic");
 }
 
 function hasPort(argv) {

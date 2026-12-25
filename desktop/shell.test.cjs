@@ -5,7 +5,7 @@ const { join } = require('node:path');
 const { EventEmitter } = require('node:events');
 const { runInNewContext } = require('node:vm');
 
-async function boot(platform = 'linux') {
+async function boot(platform = 'linux', { argv = [], settings = {} } = {}) {
   const handlers = new Map();
   const calls = { writes: [], dialogs: 0, menu: 'unset', relaunch: 0, quit: 0 };
   let window;
@@ -29,17 +29,18 @@ async function boot(platform = 'linux') {
   const electron = { app, BrowserWindow, dialog, shell: {},
     Menu: { setApplicationMenu: menu => { calls.menu = menu; } },
     ipcMain: { handle: (name, fn) => handlers.set(name, fn) },
-    utilityProcess: { fork: () => {
+    utilityProcess: { fork: (_script, args) => {
+      calls.args = [...args];
       const child = new EventEmitter(); child.stdout = new EventEmitter(); child.stderr = new EventEmitter(); child.kill = () => {};
       setImmediate(() => child.stdout.emit('data', Buffer.from('listening on http://127.0.0.1:8765')));
       return child;
     } } };
   runInNewContext(readFileSync(join(__dirname, 'main.cjs'), 'utf8'), {
     require: name => name === 'electron' ? electron : name === 'node:fs/promises' ? {
-      mkdir: async () => {}, readFile: async () => JSON.stringify({ workspace: '/test/workspace' }),
+      mkdir: async () => {}, readFile: async () => JSON.stringify({ workspace: '/test/workspace', ...settings }),
       writeFile: async (...args) => calls.writes.push(args),
     } : require(name),
-    __dirname, URL, process: { ...process, platform, argv: [], stderr: { write() {} } }, setTimeout, clearTimeout,
+    __dirname, URL, process: { ...process, platform, argv, stderr: { write() {} } }, setTimeout, clearTimeout,
   });
   await new Promise(resolve => setImmediate(() => setImmediate(resolve)));
   return { calls, window, choose: handlers.get('idel:choose-workspace'), dialog };
@@ -73,6 +74,15 @@ test('workspace selection persists and relaunches only after both dialogs accept
   assert.equal(calls.writes[0][2].mode, 0o600);
   assert.equal(calls.relaunch, 1);
   assert.equal(calls.quit, 1);
+});
+
+test('opens the classic screens only when asked to, and keeps that choice with a new workspace', async () => {
+  assert.deepEqual((await boot()).calls.args, ['ui', '--no-open', '--port', '0']);
+  assert.ok((await boot('linux', { argv: ['idel-desktop', '--classic'] })).calls.args.includes('--classic'));
+  const { calls, window, choose } = await boot('linux', { settings: { classic: true } });
+  assert.ok(calls.args.includes('--classic'));
+  await choose({ sender: window.webContents, senderFrame: window.webContents.mainFrame });
+  assert.deepEqual(JSON.parse(calls.writes[0][1]), { workspace: '/test/new-workspace', classic: true });
 });
 
 test('macOS copy shortcut remains available without an Edit menu', async () => {

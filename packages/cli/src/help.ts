@@ -23,7 +23,7 @@ USAGE
   idel terminal                        interactive IDEL terminal (readline REPL; \`? <ask>\` for AI)
   idel connect <server-url>            connect this terminal to a remote IDEL server
   idel serve [--port N] [--static D]   start the local web/desktop terminal server
-  idel ui [--port N] [--javelle]      open the bundled terminal in your browser (--javelle: the version on trial)
+  idel ui [--port N] [--classic]       open the bundled terminal in your browser (--classic: the earlier screens)
   idel init                           create a minimal IDEL package
   idel new application <name>         create a universal IDEL application
   idel validate [--file <file>]       validate IDEL Structure or package files

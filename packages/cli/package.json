@@ -16,7 +16,8 @@
   "files": [
     "dist",
     "bin",
-    "web"
+    "web",
+    "web-javelle"
   ],
   "scripts": {
     "build": "tsc --build",

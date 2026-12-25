@@ -14,6 +14,7 @@ packages/*/*.tsbuildinfo
 *.p12
 *.pfx
 packages/cli/web/
+packages/cli/web-javelle/
 
 # Isolated source checkout for reproducible static-site composition
 .build/

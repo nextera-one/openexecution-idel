@@ -13,7 +13,7 @@ import { startServer } from "@openexecution/server";
 
 const registry = await Registry.loadCore();
 
-/** The pages to test: today's, or another build of them named by IDEL_TEST_PAGES. */
+/** The pages to test: the classic ones, or those in the folder named by IDEL_TEST_PAGES. */
 const pages = process.env.IDEL_TEST_PAGES
   ? resolve(process.env.IDEL_TEST_PAGES)
   : fileURLToPath(new URL("../public", import.meta.url));

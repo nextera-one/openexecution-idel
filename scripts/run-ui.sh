@@ -14,6 +14,7 @@
 #   scripts/run-ui.sh                 # serve on http://127.0.0.1:7878
 #   scripts/run-ui.sh --port 8080     # custom port
 #   scripts/run-ui.sh --open          # also open the browser
+#   scripts/run-ui.sh --classic       # the earlier screens; needs no Java
 #
 # Pass-through: any extra flags after the script are forwarded to `idel serve`.
 
@@ -22,7 +23,10 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 IDEL="$ROOT/packages/cli/bin/idel.js"
 IDEL_DIST="$ROOT/packages/cli/dist/main.js"
-STATIC="$ROOT/packages/web/public"
+CLASSIC=false
+for arg in "$@"; do
+  if [[ "$arg" == "--classic" ]]; then CLASSIC=true; fi
+done
 
 if ! command -v node >/dev/null 2>&1 && [[ -s "${NVM_DIR:-$HOME/.nvm}/nvm.sh" ]]; then
   export NVM_DIR="${NVM_DIR:-$HOME/.nvm}"
@@ -58,16 +62,15 @@ if [[ "$needs_build" == true ]]; then
   ( cd "$ROOT" && build_workspace )
 fi
 
-node "$ROOT/scripts/sync-xterm-assets.mjs"
-
-if [[ ! -f "$STATIC/index.html" ]]; then
-  echo "run-ui: web assets missing at $STATIC" >&2
-  exit 1
+if [[ "$CLASSIC" == true ]]; then
+  node "$ROOT/scripts/sync-xterm-assets.mjs"
+else
+  node "$ROOT/packages/web-javelle/scripts/build.mjs"
 fi
 
 if [[ -z "${ANTHROPIC_API_KEY:-}" && -z "${OPENAI_API_KEY:-}" && -z "${GEMINI_API_KEY:-${GOOGLE_API_KEY:-}}" ]] && ! command -v claude >/dev/null 2>&1; then
   echo "run-ui: note — no Ask AI provider configured; use Claude Code, ANTHROPIC_API_KEY, OPENAI_API_KEY, or GEMINI_API_KEY." >&2
 fi
 
-echo "run-ui: serving the IDEL web terminal from $STATIC"
-exec node "$IDEL" serve --static "$STATIC" "$@"
+echo "run-ui: serving the IDEL web terminal"
+exec node "$IDEL" ui --no-open "$@"
