@@ -58,7 +58,7 @@
     "oxlint-tsgolint": "^7.1.2000",
     "rimraf": "^6.1.6",
     "typescript": "^7.1.2",
-    "vite": "^8.4.5",
+    "vite": "^8.4.6",
     "vitest": "^5.1.2"
   },
   "packageManager": "pnpm@11.7.0",
