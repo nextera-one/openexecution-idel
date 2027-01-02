@@ -1,6 +1,6 @@
 {
-  "version": "1.2.2",
-  "url": "https://maven.nextera.one/releases/one/nextera/openat/javelle/javelle-cli/1.2.2/javelle-cli-1.2.2.jar",
-  "sha256": "12a18bf684a28d23ffd58a65b2a421340bbde83a6bee23c95a935fa3a2299e7d",
+  "version": "1.2.3",
+  "url": "https://maven.nextera.one/releases/one/nextera/openat/javelle/javelle-cli/1.2.3/javelle-cli-1.2.3.jar",
+  "sha256": "ce517b67a63894c8788d8da608b00a08af08eb36f0cb6146446c6006f8d1bf12",
   "size": 67772941
 }

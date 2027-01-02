@@ -5,7 +5,7 @@
   "sourcePackage": "one.nextera.idel",
   "pageFormat": "jvl",
   "groupId": "one.nextera.idel",
-  "javelleVersion": "1.2.2",
+  "javelleVersion": "1.2.3",
   "javelleRepository": "https://maven.nextera.one/releases",
   "boot": ["one.nextera.idel.boot.RouterBoot"],
   "modes": { "web": { "enabled": true } }
